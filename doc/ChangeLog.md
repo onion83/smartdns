@@ -2,6 +2,39 @@
 
 > SmartDNS Pro Max（`feature/geosite` 分支）变更记录。按日期倒序排列。
 
+## 2026-12-02：geosite 热重载时效修复 + WebUI 保存即生效
+
+### 修复
+
+- **本地文件变更检测延迟**（根因）：本地文件的 `last_update` 同时充当「interval 门控
+  时间戳」和「mtime/hash 变更检测基准」，`873b456` 在无变化时执行的
+  `last_update = time(NULL)` 覆写导致文件修改后最长 5–10 分钟才被检测到，且每
+  ~interval 秒出现一次虚假 reload。现拆分为独立字段 `last_check`（门控）与
+  `last_update`（基准，本地文件恒为文件 mtime，永不写入墙钟时间）。
+- **DNS 缓存掩盖新规则**：reload 此前只清除「被移除域名」的缓存，已缓存的其他域名
+  会继续命中旧结果。现 reload 时对比新旧域名列表，内容真有增删时统一
+  `dns_cache_flush()`；内容未变化的 reload 不清缓存。
+- 日志修正：`reload complete, %d domains added, %d rules removed`（原为
+  `domains active`，语义失真）。
+
+### 新功能
+
+- **WebUI 保存即生效**：新增 C 导出函数 `geosite_dat_mark_updated(name)`（置
+  `need_update` 并立即 `geosite_reload_rules()`），`PUT /api/config/geosite/file`
+  保存成功后直接调用。不经过 interval 门控——`interval=0` 的数据源保存后同样即时生效。
+- `interval` 语义收敛：仅控制后台轮询频率（外部编辑检测、URL 订阅更新检查），
+  想加快外部修改生效可调小对应 `geosite-dat` 的 `interval`。
+
+### 构建
+
+- builder 镜像（amd64/arm64）补装 `zstd-static`、`brotli-static`：`STATIC_DEPS=1`
+  混合链接模式（自定义静态 curl/openssl + musl 动态 libc + dlopen 插件）需要它们的
+  静态库，此前缺失导致链接失败。
+
+**涉及文件**：`src/dns_conf/geosite.c`、`src/dns_conf/geosite.h`、
+`plugin/smartdns-ui/{build.rs,src/smartdns.rs,src/http_server_api.rs}`、
+`Dockerfile.builder-base-{amd64,arm64}`。
+
 ## 2026-11-26：域名规则检查器全面升级
 
 本次迭代围绕「域名规则检查器」（CLI `--check-domain-rule` / WebUI 设置页 / 插件 API 三端共用的

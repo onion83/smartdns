@@ -27,7 +27,7 @@ geosite-updater [interval] [options...]
 
 | Argument | Description | Default |
 |------|------|--------|
-| `interval` | Default update interval (seconds) for all geosite-dat sources | `300` (5 minutes) |
+| `interval` | Default **background check interval** (seconds) for all geosite-dat sources | `300` (5 minutes) |
 
 ### Options
 
@@ -65,7 +65,7 @@ geosite-dat <name> <file-or-url> [interval] [options...]
 |------|------|
 | `name` | Data source name (unique identifier), e.g. `google`, `gfw` |
 | `file-or-url` | Local file path or HTTP(S) URL |
-| `interval` | Update interval (seconds), overriding the global default. `0` disables automatic updates |
+| `interval` | Background check interval (seconds), overriding the global default. `0` disables background auto-checking (does **not** affect the immediate reload triggered by WebUI saves) |
 
 ### Options
 
@@ -228,13 +228,63 @@ domain-rules /geosite-set:ad-services/ -n cn -address 127.0.0.1
 
 ### Runtime Updates (Linux)
 
-1. Periodic polling (every 5 seconds by default) checks whether data sources need updating
-2. **URL sources**: downloads are submitted to a background thread asynchronously, without blocking the main loop
-3. When a download completes, the main thread is notified via eventfd and runs `geosite_reload_rules()`:
-   - Diff the old and new domain lists (pure in-memory diff)
-   - Delete ART rules + DNS caches of removed domains
-   - Re-add rules for all current domains
-4. After the update, the domain cache is swapped and the next change-detection cycle begins
+1. The main loop runs a periodic check every 5 seconds; each data source is gated by its own
+   `interval` (the gate timestamp is independent of the file mtime/hash baseline)
+2. **URL sources**: due sources are submitted to a background thread for async download
+   (non-blocking); on completion the main thread is notified via eventfd and runs
+   `geosite_reload_rules()`
+3. **Local files**: due sources are checked with a cheap stat/hash probe; when a change is
+   detected, `geosite_reload_rules()` runs synchronously in the main loop
+4. `geosite_reload_rules()` behavior:
+   - Diff the old and new domain lists (pure in-memory diff) and delete ART rules of removed domains
+   - Replay the saved rule argv, re-expanding all domain rules from the new file content
+   - When content actually changed (domains added or removed), run `dns_cache_flush()` to
+     clear the DNS cache (reloads with unchanged content do not flush)
+5. After the update the domain cache is swapped and the next change-detection cycle begins
+
+### Hot-Reload Scope and Effect Latency
+
+> **Important: hot reload currently covers only the content of geosite data files (domain lists).**
+> Everything else — including the `geosite-dat` / `geosite-set` / `domain-rules` definition
+> lines, server configuration, and any global parameters in the config file — is **outside
+> the hot-reload scope and requires a service restart**.
+
+```
+                    geosite data file content change
+                                  │
+             ┌────────────────────┴────────────────────┐
+             │                                          │
+   WebUI edit + save (active)              External edit / URL subscription (passive)
+             │                                          │
+  PUT /api/config/geosite/file           Periodic check (5s tick,
+             │                           gated by interval)
+  geosite_dat_mark_updated()                        │
+             │                              Change detection (mtime / crc32 / md5)
+             └────────────────────┬─────────────────────────┘
+                                  │
+                     geosite_reload_rules() (synchronous)
+                                  │
+          ┌───────────────────────┼────────────────────────┐
+          │                       │                        │
+  Diff old/new domain lists   Replay saved rule argv   Content changed?
+  Delete rules of removed     Re-expand from the new          │
+  domains                     file content              yes → dns_cache_flush()
+                                                          no  → skip (no flush)
+                                  │
+                Subsequent queries use the new rules immediately, no restart
+```
+
+| Change | How it takes effect |
+|------|----------|
+| Editing/saving a geosite file in the WebUI | **Immediate**: after writing the file, `geosite_dat_mark_updated()` triggers a synchronous reload, bypassing the interval gate |
+| External local-file modification (scp/vim etc.) | Detected by the periodic check and reloaded automatically (latency ≤ interval + 5 seconds) |
+| URL subscription updates | Reloaded as soon as the download completes; the wait is the subscription polling interval (`interval`) |
+| Modifying smartdns.conf (`geosite-dat` / `geosite-set` / `domain-rules` / server definitions) | **Service restart required**, outside the hot-reload scope |
+
+`interval` only controls the background polling frequency (external-edit detection,
+subscription update checks). To make external modifications take effect faster, lower the
+`interval` of the corresponding `geosite-dat`. `interval=0` does not affect the immediate
+reload triggered by WebUI saves.
 
 ### Change-Detection Algorithms
 
@@ -243,6 +293,9 @@ domain-rules /geosite-set:ad-services/ -n cn -address 127.0.0.1
 | `mtime` | Compare file modification times (default) | Local files, low overhead |
 | `crc32` | Compare CRC32 checksums | URL-downloaded files requiring accurate content-change detection |
 | `md5` | Compare MD5 hashes | Highest accuracy, slightly higher CPU cost |
+
+For `crc32` / `md5`, hashing is skipped entirely when the file mtime is unchanged (mtime
+fast path), so periodic checks cost roughly the same as the `mtime` algorithm.
 
 ### Startup Logs
 
@@ -254,6 +307,11 @@ Once running normally, the geosite feature logs at NOTICE level:
 
 During updates, INFO-level logs are emitted:
 ```
-[2026-04-03 14:05:00,000][ INFO] ... geosite: reloading domain rules (async update)
-[2026-04-03 14:05:00,100][ INFO] ... geosite: reload complete, 15230 domains active, 12 rules removed
+[2026-04-03 14:05:00,000][ INFO] ... geosite: tencent changed (crc32), reloading domain rules
+[2026-04-03 14:05:00,100][ INFO] ... geosite: reload complete, 15230 domains added, 12 rules removed
+```
+
+Saving a geosite file via the WebUI triggers an immediate reload:
+```
+[2026-04-03 14:05:00,000][ INFO] ... geosite-dat tencent: file updated, reloading domain rules
 ```

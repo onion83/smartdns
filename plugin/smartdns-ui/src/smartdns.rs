@@ -376,6 +376,21 @@ pub fn geosite_download_single_url_file_sync(name: &str, force: bool) -> Result<
     }
 }
 
+/// Mark a geosite-dat as updated (file content changed externally, e.g. saved
+/// via the WebUI) and reload domain rules immediately, so the change takes
+/// effect without waiting for the periodic check.
+pub fn geosite_dat_mark_updated(name: &str) -> Result<(), String> {
+    let c_name = CString::new(name).expect("Failed to convert name to CString");
+    unsafe {
+        let ret = smartdns_c::geosite_dat_mark_updated(c_name.as_ptr());
+        if ret == 0 {
+            Ok(())
+        } else {
+            Err(format!("geosite-dat '{}' not found in config", name))
+        }
+    }
+}
+
 /// Get a JSON array of all geosite-dat entries from the C hash table.
 /// Returns the JSON string. The C-allocated memory is freed internally.
 /// Format: [{"name":"xxx","path":"/abs/path","url":"https://...","is_url":1}, ...]

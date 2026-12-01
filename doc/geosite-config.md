@@ -30,7 +30,7 @@ geosite-updater [interval] [options...]
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
-| `interval` | 所有 geosite-dat 的默认更新间隔（秒） | `300`（5 分钟） |
+| `interval` | 所有 geosite-dat 的默认**后台检查间隔**（秒），覆盖单条 `geosite-dat` 未指定时的值 | `300`（5 分钟） |
 
 ### 选项
 
@@ -68,7 +68,7 @@ geosite-dat <name> <file-or-url> [interval] [options...]
 |------|------|
 | `name` | 数据源名称（唯一标识），如 `google`、`gfw` |
 | `file-or-url` | 本地文件路径或 HTTP(S) URL |
-| `interval` | 更新间隔（秒），覆盖全局默认值。`0` 表示不自动更新 |
+| `interval` | 后台检查间隔（秒），覆盖全局默认值。`0` 表示关闭后台自动检查（**不影响** WebUI 保存触发的即时重载） |
 
 ### 选项
 
@@ -231,13 +231,58 @@ domain-rules /geosite-set:ad-services/ -n cn -address 127.0.0.1
 
 ### 运行时更新（Linux）
 
-1. 定时轮询（默认 5 秒检查一次）检测数据源是否需要更新
-2. **URL 数据源**：提交到后台线程异步下载，不阻塞主循环
-3. 下载完成后通过 eventfd 通知主线程，执行 `geosite_reload_rules()`：
-   - 比较新旧域名列表（纯内存 diff）
-   - 删除已移除域名的 ART 规则 + DNS 缓存
-   - 重新添加所有当前域名规则
-4. 更新完成后交换域名缓存，等待下次变更检测
+1. 主循环每 5 秒做一次周期检查；每个数据源按自身 `interval` 门控（门控时间戳与文件
+   mtime/hash 检测基准相互独立）
+2. **URL 数据源**：到期的源提交后台线程异步下载（不阻塞主循环）；下载完成后经 eventfd
+   通知主线程执行 `geosite_reload_rules()`
+3. **本地文件**：到期的源用 stat/hash 做廉价变更检测；检测到变化后在主循环内同步执行
+   `geosite_reload_rules()`
+4. `geosite_reload_rules()` 的行为：
+   - 比较新旧域名列表（纯内存 diff），删除已移除域名的 ART 规则
+   - 重放保存的规则 argv，按新文件内容重新展开全部域名规则
+   - 内容真有增删时执行 `dns_cache_flush()` 清空 DNS 缓存（内容未变化的 reload 不清缓存）
+5. 更新完成后交换域名缓存，等待下次变更检测
+
+### 热重载范围与生效时效
+
+> **重点：目前热重载仅覆盖 geosite 数据文件的内容（域名列表）。**
+> 其他一切变更——包括 `geosite-dat` / `geosite-set` / `domain-rules` 定义行、server 配置、
+> 全局参数等任何配置文件内容——都**不在热重载范围内，必须重启服务才能生效**。
+
+```
+                      geosite 数据文件内容变化
+                                │
+           ┌────────────────────┴────────────────────┐
+           │                                          │
+   WebUI 编辑保存（主动）                    外部修改 / URL 订阅（被动）
+           │                                          │
+  PUT /api/config/geosite/file             周期检查（每 5 秒 tick，
+           │                                按 interval 门控）
+  geosite_dat_mark_updated()                        │
+           │                              变更检测（mtime / crc32 / md5）
+           └────────────────────┬─────────────────────────┘
+                                │
+                   geosite_reload_rules()（同步执行）
+                                │
+        ┌───────────────────────┼────────────────────────┐
+        │                       │                        │
+  diff 新旧域名列表         重放保存的规则 argv      内容有增删？
+  删除已移除域名的规则     按新文件内容重新展开            │
+                                                是 → dns_cache_flush()
+                                                否 → 跳过（不清缓存）
+                                │
+                  后续查询立即使用新规则，无需重启
+```
+
+| 变更 | 生效方式 |
+|------|----------|
+| WebUI 中编辑保存 geosite 文件 | **立即生效**：写盘后调用 `geosite_dat_mark_updated()` 同步 reload，不经过 interval 门控 |
+| 外部修改本地文件（scp/vim 等） | 按 `interval` 周期检测后自动 reload（延迟 ≤ interval + 5 秒） |
+| URL 订阅更新 | 下载完成即 reload；等待时间取决于订阅轮询间隔（`interval`） |
+| 修改 smartdns.conf（`geosite-dat` / `geosite-set` / `domain-rules` / server 等定义） | **需重启服务**，不在热重载范围内 |
+
+`interval` 只控制后台轮询频率（外部编辑检测、订阅更新检查）。希望外部修改更快生效时，
+把对应 `geosite-dat` 的 `interval` 调小即可；`interval=0` 不影响 WebUI 保存的即时生效。
 
 ### 变更检测算法
 
@@ -246,6 +291,8 @@ domain-rules /geosite-set:ad-services/ -n cn -address 127.0.0.1
 | `mtime` | 比较文件修改时间（默认） | 本地文件，低开销 |
 | `crc32` | 比较 CRC32 校验和 | URL 下载文件，需要准确检测内容变化 |
 | `md5` | 比较 MD5 哈希 | 最高准确度，计算开销略大 |
+
+`crc32` / `md5` 在文件 mtime 未变化时直接跳过哈希计算（mtime 快速路径），周期检查开销接近 `mtime` 算法。
 
 ### 启动日志
 
@@ -257,6 +304,11 @@ domain-rules /geosite-set:ad-services/ -n cn -address 127.0.0.1
 
 更新时会输出 INFO 级别日志：
 ```
-[2026-04-03 14:05:00,000][ INFO] ... geosite: reloading domain rules (async update)
-[2026-04-03 14:05:00,100][ INFO] ... geosite: reload complete, 15230 domains active, 12 rules removed
+[2026-04-03 14:05:00,000][ INFO] ... geosite: tencent changed (crc32), reloading domain rules
+[2026-04-03 14:05:00,100][ INFO] ... geosite: reload complete, 15230 domains added, 12 rules removed
+```
+
+WebUI 保存 geosite 文件时立即触发 reload，输出：
+```
+[2026-04-03 14:05:00,000][ INFO] ... geosite-dat tencent: file updated, reloading domain rules
 ```

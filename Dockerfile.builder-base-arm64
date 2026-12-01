@@ -21,6 +21,8 @@ RUN apk add --no-cache \
     linux-headers \
     musl-dev \
     zlib-static \
+    zstd-static \
+    brotli-static \
     pkgconf \
     git \
     ca-certificates \

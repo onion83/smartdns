@@ -1385,6 +1385,13 @@ static int _geosite_dat_update(struct geosite_dat *dat)
 
 		case GEOSITE_DIFF_CRC32:
 		case GEOSITE_DIFF_MD5: {
+			/* Fast path: skip hashing when mtime is unchanged since the
+			 * last hash computation (last_update stores the mtime baseline
+			 * for local files). */
+			if (dat->file_hash[0] != '\0' && (unsigned int)st.st_mtime == dat->last_update) {
+				return -1;
+			}
+
 			/* Compute hash and compare with stored hash */
 			char new_hash[33] = {0};
 			if (_compute_file_hash(dat->file, geosite_updater.diff_algo, new_hash, sizeof(new_hash)) != 0) {
@@ -1392,12 +1399,14 @@ static int _geosite_dat_update(struct geosite_dat *dat)
 				return -1;
 			}
 			if (dat->file_hash[0] != '\0' && strcmp(new_hash, dat->file_hash) == 0) {
-				/* Hash unchanged */
+				/* Hash unchanged — refresh mtime baseline to keep the fast path effective */
+				dat->last_update = st.st_mtime;
 				return -1;
 			}
 			tlog(TLOG_DEBUG, "geosite-dat %s: file changed (old_hash=%s, new_hash=%s)",
 				 dat->name, dat->file_hash[0] ? dat->file_hash : "(none)", new_hash);
 			safe_strncpy(dat->file_hash, new_hash, sizeof(dat->file_hash));
+			dat->last_update = st.st_mtime;
 			break;
 		}
 		default:
@@ -1548,15 +1557,25 @@ int geosite_download_single_url_file_sync(const char *name, int force)
 	return _geosite_reload_rules_internal(1);
 }
 
-/* Check all geosite data sources and trigger async downloads if needed.
- * This function is non-blocking — it only checks mtime/interval and
- * submits download tasks to background threads. */
+/* Check geosite data sources for updates.
+ * Called every 5 seconds from the DNS server main loop.
+ * The check frequency is governed by each dat's update_interval (default from
+ * geosite-updater); users who want faster refresh can lower it.
+ *   - URL sources: submits async download tasks (non-blocking); rule reload
+ *     happens via eventfd notification when a download completes.
+ *   - Local files: cheap stat/hash change detection; reload runs synchronously
+ *     here when a change is detected.
+ * dat->last_check is the interval gate timestamp. dat->last_update keeps its
+ * role as the mtime/hash change-detection baseline for local files and the
+ * last-download time for URL sources — it must never be overwritten with
+ * wall-clock time for local files. */
 int geosite_check_and_download(void)
 {
 	struct geosite_dat *dat = NULL;
 	struct hlist_node *tmp = NULL;
 	unsigned long i = 0;
 	unsigned int now = time(NULL);
+	int has_local_update = 0;
 
 	hash_for_each_safe(geosite_dat_table.dats, i, tmp, dat, node)
 	{
@@ -1569,10 +1588,11 @@ int geosite_check_and_download(void)
 			continue;
 		}
 
-		/* Check if update is needed based on interval */
-		if (dat->last_update != 0 && (now - dat->last_update) < (unsigned int)dat->update_interval) {
+		/* Interval gate: how often to check this dat for updates */
+		if (dat->last_check != 0 && (now - dat->last_check) < (unsigned int)dat->update_interval) {
 			continue;
 		}
+		dat->last_check = now;
 
 		if (dat->is_url) {
 #ifdef __linux__
@@ -1615,40 +1635,42 @@ int geosite_check_and_download(void)
 				dat->name, dat->update_interval, dat->last_update, now);
 			if (_geosite_dat_update(dat) == 0) {
 				dat->need_update = 1;
+				has_local_update = 1;
 			}
 #endif
 		} else {
-			/* Local file: fast mtime check (non-blocking) */
-			tlog(TLOG_DEBUG, "checking geosite-dat %s for update (interval=%d, last=%u, now=%u)",
-				dat->name, dat->update_interval, dat->last_update, now);
+			/* Local file: stat/hash change detection */
 			if (_geosite_dat_update(dat) == 0) {
 				dat->need_update = 1;
-				/* For local files, reload immediately in the next step */
-			} else {
-				/* File not changed, reset interval timer to avoid repeated checks */
-				dat->last_update = time(NULL);
-				tlog(TLOG_DEBUG, "geosite-dat %s: file no change", dat->name);
+				has_local_update = 1;
 			}
 		}
 	}
 
 	/* For local files that were updated, do synchronous reload */
-	struct geosite_dat *dat2 = NULL;
-	struct hlist_node *tmp2 = NULL;
-	unsigned long i2 = 0;
-	int has_local_update = 0;
-	hash_for_each_safe(geosite_dat_table.dats, i2, tmp2, dat2, node)
-	{
-		if (dat2->need_update && !dat2->is_url) {
-			has_local_update = 1;
-			break;
-		}
-	}
 	if (has_local_update) {
 		geosite_reload_rules();
 	}
 
 	return 0;
+}
+
+/* Mark a geosite-dat as updated (its file content was changed externally,
+ * e.g. saved via the WebUI) and reload domain rules immediately, so the
+ * change takes effect without waiting for the periodic check.
+ * Returns 0 on success, -1 if the dat is not found. */
+int geosite_dat_mark_updated(const char *name)
+{
+	struct geosite_dat *dat = _geosite_dat_find_by_name(name);
+
+	if (dat == NULL) {
+		tlog(TLOG_ERROR, "geosite-dat '%s': not found in config", name);
+		return -1;
+	}
+
+	dat->need_update = 1;
+	tlog(TLOG_INFO, "geosite-dat %s: file updated, reloading domain rules", name);
+	return geosite_reload_rules();
 }
 
 /* Reload geosite rules into ART tree (internal, with mtime check control).
@@ -1729,6 +1751,7 @@ static int _geosite_reload_rules_internal(int skip_mtime_check)
 	struct geosite_domain_rule_entry *tmp_entry = NULL;
 	int total_deleted = 0;
 	int total_added = 0;
+	int content_changed = 0;
 
 	/* Collect changed dat names for log message */
 	char changed_names[256] = {0};
@@ -1797,7 +1820,9 @@ static int _geosite_reload_rules_internal(int skip_mtime_check)
 				}
 				geosite_dat_put(dat_entry);
 
-				/* Diff: delete rules for domains that existed in old but not in new */
+				/* Diff: delete rules for domains that existed in old but not in new.
+				 * DNS cache entries for changed domains are flushed once after
+				 * the reload completes (see content_changed below). */
 				for (int d = 0; d < dat_entry->old_domains.count; d++) {
 					const char *old_domain = dat_entry->old_domains.domains[d];
 					if (_domain_cache_contains(&dat_entry->new_domains, old_domain)) {
@@ -1806,7 +1831,6 @@ static int _geosite_reload_rules_internal(int skip_mtime_check)
 					tlog(TLOG_DEBUG, "geosite: DELETE rule for domain '%s' (dat %s)",
 						 old_domain, dat_entry->name);
 					_config_domain_rule_delete(old_domain);
-					dns_cache_remove_by_suffix(old_domain, NULL);
 					total_deleted++;
 				}
 			}
@@ -1837,6 +1861,20 @@ static int _geosite_reload_rules_internal(int skip_mtime_check)
 		if (!dat->need_update) {
 			continue;
 		}
+
+		/* Detect real content change (domains added or removed) so the DNS
+		 * cache is flushed only when rules actually changed — a reload
+		 * triggered by identical content must not wipe the cache. */
+		int kept = 0;
+		for (int d = 0; d < dat->old_domains.count; d++) {
+			if (_domain_cache_contains(&dat->new_domains, dat->old_domains.domains[d])) {
+				kept++;
+			}
+		}
+		if (kept != dat->old_domains.count || dat->new_domains.count != kept) {
+			content_changed = 1;
+		}
+
 		dat->need_update = 0;
 		dat->downloading = 0;
 		/* Swap: new_domains becomes old_domains for next reload cycle */
@@ -1844,12 +1882,18 @@ static int _geosite_reload_rules_internal(int skip_mtime_check)
 		dat->old_domains = dat->new_domains;
 		dat->new_domains.domains = NULL;
 		dat->new_domains.count = 0;
-		total_added += dat->old_domains.count;
+		total_added += dat->old_domains.count - kept;
 		tlog(TLOG_DEBUG, "geosite: refreshed domain cache for dat '%s' (%d domains)",
 			 dat->name, dat->old_domains.count);
 	}
 
-	tlog(TLOG_INFO, "geosite: reload complete, %d domains active, %d rules removed",
+	/* Flush the DNS cache when content actually changed, so cached answers
+	 * resolved under the previous rules do not mask the refreshed rules. */
+	if (content_changed) {
+		dns_cache_flush();
+	}
+
+	tlog(TLOG_INFO, "geosite: reload complete, %d domains added, %d rules removed",
 		 total_added, total_deleted);
 
 	return 0;
@@ -2080,9 +2124,16 @@ int _config_geosite_dat(void *data, int argc, char *argv[])
 				dat->last_update = st.st_mtime;
 			}
 		} else {
-			/* Compute initial file hash for crc32/md5 */
+			/* Compute initial file hash for crc32/md5.
+			 * last_update stores the file mtime as the change-detection
+			 * baseline (same semantics as the mtime diff algo). */
+			struct stat st;
+			if (stat(dat->file, &st) == 0) {
+				dat->last_update = st.st_mtime;
+			} else {
+				dat->last_update = time(NULL);
+			}
 			_compute_file_hash(dat->file, geosite_updater.diff_algo, dat->file_hash, sizeof(dat->file_hash));
-			dat->last_update = time(NULL);
 		}
 
 		/*

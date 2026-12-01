@@ -1610,6 +1610,13 @@ impl API {
             if let Err(e) = result {
                 return Err(e.to_string());
             }
+
+            // Reload domain rules immediately so the saved content takes
+            // effect without waiting for the periodic check.
+            if let Err(e) = smartdns::geosite_dat_mark_updated(&tag) {
+                dns_log!(crate::smartdns::LogLevel::WARN,
+                    "[geosite] Failed to reload rules after saving '{}': {}", tag, e);
+            }
             Ok(())
         })
         .await;

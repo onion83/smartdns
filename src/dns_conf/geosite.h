@@ -61,8 +61,9 @@ struct geosite_dat {
 	char name[DNS_MAX_CNAME_LEN];      /* geosite name, e.g., "google", "tencent" */
 	char file[DNS_MAX_PATH];           /* local file path */
 	char url[DNS_MAX_PATH];            /* original URL (only if is_url == 1) */
-	int update_interval;               /* update interval in seconds, 0 means no update */
-	unsigned int last_update;           /* last update timestamp (or mtime for local files) */
+	int update_interval;               /* update check interval in seconds, 0 means no auto check */
+	unsigned int last_check;           /* last update-check timestamp (interval gate, both URL and local) */
+	unsigned int last_update;           /* URL: last download time; local: file mtime/hash baseline */
 	atomic_t refcnt;                   /* reference count */
 	int is_url;                        /* 1 if source is a URL */
 	int need_update;                   /* flag indicating update is needed */
@@ -134,8 +135,15 @@ int geosite_set_foreach_domain(const char *set_name, geosite_domain_cb callback,
 /* Iterate domains in a single geosite-dat */
 int geosite_dat_foreach_domain(const char *dat_name, geosite_domain_cb callback, void *priv);
 
-/* Check and update geosite data if needed (non-blocking, triggers async download) */
+/* Check geosite data sources for updates (interval-gated, non-blocking for
+ * URL sources; local file changes reload synchronously). Called every 5
+ * seconds from the server main loop. */
 int geosite_check_and_download(void);
+
+/* Mark a geosite-dat as updated (file content changed externally, e.g. saved
+ * via the WebUI) and reload domain rules immediately.
+ * Returns 0 on success, -1 if the dat is not found. */
+int geosite_dat_mark_updated(const char *name);
 
 /* Synchronously download all URL-based geosite-dat files.
  * Blocks until all downloads complete and rules are reloaded.

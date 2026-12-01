@@ -157,6 +157,13 @@ npm run lint             # ESLint
 - `geosite_download_url_files_sync()` — Download remote URLs with ETag caching
 - `geosite_download_url_files_sync_force()` — Force download (clear ETags, bypass 304)
 - `geosite_reload_rules()` — Reload domain rules from downloaded files
+- `geosite_check_and_download()` — Periodic update check (5s tick, interval-gated via `last_check`; URL sources → async download + eventfd, local files → stat/hash detection + synchronous reload)
+- `geosite_dat_mark_updated()` — Immediate reload entry point used by the WebUI save API (bypasses the interval gate, works even with `interval=0`)
+
+**Hot-reload semantics:**
+- `last_check` = interval gate timestamp; `last_update` = mtime/hash change-detection baseline (local files) or last-download time (URL sources) — never overwritten with wall-clock time
+- Reload flushes the whole DNS cache (`dns_cache_flush()`) only when the file content actually changed
+- WebUI saves take effect immediately; external file edits are detected within `interval` seconds; config-file changes (`geosite-dat`/`geosite-set`/`domain-rules` definitions) still require a restart
 
 **Rust FFI:**
 - `smartdns.rs` wraps C functions for download/reload
