@@ -49,20 +49,20 @@ docker run -d --name smartdns-pro-max \
    `<YYMMDD>` (version locked by date). If host ports are taken, remap freely, e.g.
    `-p 1053:53/udp -p 16080:6080`.
 
-![Geosite data viewer](doc/smartdns-pro-max_geosite-data-viewer.png)
+![Geosite configuration](doc/smartdns-pro-max_geosite-command.png)
 
 ---
 
 ## Highlights
 
-- **Geosite domain routing**: introduce local lists or remote URLs via `geosite-dat` and route traffic by category; `geosite-updater` downloads automatically and detects changes via ETag / mtime / crc32 / md5, skipping reloads when nothing changed and hot-reloading otherwise; full visual management in the WebUI. Complete syntax in the [Geosite Configuration Guide](doc/geosite-config_en.md)
+- **Geosite domain routing**: introduce local lists or remote URLs via `geosite-dat`, combine multiple sources with `geosite-set`, and apply different rules via `domain-rules`. `geosite-updater` downloads automatically on a schedule and detects changes via ETag / mtime / crc32 / md5, hot-reloading immediately when content changes; every data source is visually manageable in the WebUI. Each `geosite-dat` can have its own pull interval to fit the update frequency of different lists. Complete syntax in the [Geosite Configuration Guide](doc/geosite-config_en.md)
 
-![Geosite configuration](doc/smartdns-pro-max_geosite-command.png)
+![Geosite data viewer](doc/smartdns-pro-max_geosite-data-viewer.png)
 
 - **Rule-chain diagnostics**: `--check-domain-rule` CLI (JSON output) and the WebUI rule inspector show matched rules and actions, cache status, server groups, and real per-server query results (status code / CNAME chain / IP list), with `response-mode` and IPv6 server support
 
 ![Rule inspector](doc/smartdns-pro-max_rule-inspect.png)
-- **Online config editing**: switch between and edit multiple config files in the WebUI, effective on save
+- **Online config editing**: switch between and edit multiple config files in the WebUI, effective on save. **Limited to geosite data-content changes** — other directives and config modifications still require a restart.
 
 ![Online config editing](doc/smartdns-pro-max_geosite-online-editor.png)
 
@@ -82,7 +82,7 @@ The following capabilities are inherited from upstream [pymumu/smartdns](https:/
 - **IPv4 / IPv6 dual stack** and **DNS64**
 - **Multi-platform**: Raspberry Pi, OpenWrt, ASUS routers, WSL
 
-## Architecture
+## Original Architecture
 
 <p align="center"><img src="doc/architecture.png" alt="Architecture" width="600"></p>
 
