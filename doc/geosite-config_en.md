@@ -222,7 +222,7 @@ domain-rules /geosite-set:ad-services/ -n cn -address 127.0.0.1
 1. Parse the `geosite-updater` global settings
 2. Parse `geosite-dat` and register data sources:
    - **Local file**: verify existence, record initial state (mtime/crc32/md5), cache the domain list
-   - **Remote URL**: download synchronously if no local cache exists; otherwise use the cache directly
+   - **Remote URL**: if the local cache exists, use it directly and snapshot the domain list (for diffing); if not, do not block startup — the first download is submitted at the first periodic check (about 5 seconds after startup) and retried automatically every 5 seconds on failure until it succeeds
 3. Parse `geosite-set` and build set-to-source references
 4. Parse `domain-rules`, loading domains into the ART tree
 

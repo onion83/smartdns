@@ -225,7 +225,8 @@ domain-rules /geosite-set:ad-services/ -n cn -address 127.0.0.1
 1. 解析 `geosite-updater` 全局配置
 2. 解析 `geosite-dat`，注册数据源：
    - **本地文件**：验证存在，记录初始状态（mtime/crc32/md5），缓存域名列表
-   - **远程 URL**：本地缓存不存在时同步下载；已存在则直接使用
+   - **远程 URL**：本地缓存存在时直接使用并快照域名列表（供 diff）；不存在时不阻塞启动，
+     在首个周期检查（启动约 5 秒后）异步提交下载，失败会在下个周期自动重试（每 5 秒）直至成功
 3. 解析 `geosite-set`，建立集合引用关系
 4. 解析 `domain-rules`，将域名加载到 ART 树
 

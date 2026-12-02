@@ -1337,12 +1337,19 @@ static void *_geosite_download_thread(void *arg)
 	}
 
 out:
-	/* Mark dat as needing update so geosite_reload_rules() will finalize state
-	 * (update last_update, clear downloading flag, reload rules if content changed) */
+	/* Finalize download state. Only a successful download marks the dat as
+	 * needing update — marking failures too made the reload machinery clear
+	 * the flag and reset last_update, which postponed the next retry until
+	 * the full interval had elapsed (e.g. a failed first download at startup
+	 * would not be retried for hours). On failure, downloading is simply
+	 * cleared so the periodic check retries on the next tick. */
 	if (dlarg->is_url) {
 		struct geosite_dat *dat = _geosite_dat_find_by_name(dlarg->name);
 		if (dat) {
-			dat->need_update = 1;
+			dat->downloading = 0;
+			if (ret == 0) {
+				dat->need_update = 1;
+			}
 		}
 	}
 
@@ -2176,6 +2183,12 @@ int _config_geosite_dat(void *data, int argc, char *argv[])
 			if (geosite_updater.diff_algo != GEOSITE_DIFF_MTIME) {
 				_compute_file_hash(dat->file, geosite_updater.diff_algo, dat->file_hash, sizeof(dat->file_hash));
 			}
+
+			/* Snapshot cached domains so sync download paths (check-domain-rule,
+			 * WebUI download button) can diff old vs new content. Without this
+			 * snapshot the diff always reports "all domains added", triggering a
+			 * spurious dns_cache_flush() on every identical-content reload. */
+			_parse_geosite_file(dat->file, _domain_cache_collect, &dat->old_domains);
 		}
 	}
 

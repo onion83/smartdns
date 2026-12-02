@@ -6,6 +6,17 @@
 
 ### 修复
 
+- **`--check-domain-rule` + 远程 URL 数据源段错误（SIGSEGV）**：CLI 检查模式 DNS 缓存未初始化，
+  而 URL 源注册时没有快照旧域名列表，reload 的 diff 恒判「全部新增」→ `dns_cache_flush()`
+  解引用未初始化的缓存头导致崩溃。两处修复：`dns_cache_flush()` 增加缓存就绪守卫（与
+  `dns_cache_remove_by_suffix` 一致）；URL 源注册时快照缓存文件域名列表（同时消除服务模式下
+  WebUI 手动下载/同步下载对同内容文件误清整个 DNS 缓存的问题）。
+- **URL 下载失败不重试**：后台下载线程失败时也置 `need_update=1`，reload 清标记并把
+  `last_update` 设为当前时间，导致（典型场景：首启动网络/DNS 未就绪）下次重试要等满一个
+  interval（最长数小时）。现失败只清 `downloading` 标记，下个周期（5 秒）自动重试直至成功。
+- **CLI 检查结果与服务端不一致（全为 default）**：上述两个缺陷的组合——首启动下载失败后
+  长时间不重试，CLI 检查时缓存文件缺失、geosite-set 在解析期展开为空集合，所有域名回落
+  default 组；服务端因周期重试早已下载成功，故 WebUI 显示正常。
 - **本地文件变更检测延迟**（根因）：本地文件的 `last_update` 同时充当「interval 门控
   时间戳」和「mtime/hash 变更检测基准」，`873b456` 在无变化时执行的
   `last_update = time(NULL)` 覆写导致文件修改后最长 5–10 分钟才被检测到，且每

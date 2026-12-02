@@ -611,6 +611,11 @@ void dns_cache_flush(void)
 	struct dns_cache *dns_cache = NULL;
 	struct dns_cache *tmp = NULL;
 
+	/* Cache module may be uninitialized (e.g. --check-domain-rule CLI mode) */
+	if (_dns_cache_is_ready() == 0) {
+		return;
+	}
+
 	pthread_mutex_lock(&dns_cache_head.lock);
 	list_for_each_entry_safe(dns_cache, tmp, &dns_cache_head.cache_list, list)
 	{
