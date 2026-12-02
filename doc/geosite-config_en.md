@@ -1,5 +1,7 @@
 # Geosite Configuration Guide
 
+> 中文版见 [geosite-config.md](geosite-config.md)
+
 The geosite module provides group-based rule management over domain lists, supporting both local files and remote URL data sources, plus runtime hot updates (automatic download, diff comparison, incremental rule add/remove, and clearing the affected DNS caches).
 
 ---
