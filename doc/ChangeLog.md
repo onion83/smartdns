@@ -8,9 +8,23 @@
   `ghcr.io/onion83/smartdns-pro-max`，与仓库名一致。workflow 镜像名拼接处
   （`docker-image` / `docker-publish` 两个 job 的 "Lowercase image name" 步骤）、
   文件头注释与 `ReadMe{,_en}.md` 快速体验章节同步更新。
+- **编译环境镜像入 GHCR**：CI 的 `docker-image` job 改为先尝试拉取
+  `ghcr.io/<owner>/smartdns-pro-max-builder-base:<arch>`（首次自动构建并推送，
+  推送失败不阻塞本次发布），命中后每次 run 省约 5 分钟的 OpenSSL/curl 编译；
+  外部用户也可直接 pull 预构建工具链镜像，无需本地安装任何编译依赖。
+  `Dockerfile.builder-base` 头注释与 `ReadMe{,_en}.md` 构建章节补充 pull 方法。
+- **文档精简**：`ReadMe{,_en}.md` 从约 210 行精简到约 130 行——「特色功能」五个小节
+  压缩为每特性一两条要点（保留全部 4 张截图），完整 Docker 构建流程拆分到新文档
+  `doc/build{,_en}.md`，README 内容零丢失、全部有落点。
+- **配置持久化**：`/etc/smartdns` 加入 VOLUME 列表。首次运行自动灌入镜像内置的
+  示例配置，之后 WebUI 中编辑保存的配置全部落在 `smartdns-conf` 卷，升级镜像 /
+  重建容器不再丢失；新镜像的新示例不会覆盖已有卷内配置。示例配置的
+  `cache-file` 从 `/tmp`（易失）移到 `/smartdns/db/`（随 db 卷持久化）。
+  `ReadMe{,_en}.md` 快速体验命令补 `-v smartdns-conf:/etc/smartdns` 并说明
+  升级语义。
 - 旧包 `ghcr.io/onion83/smartdns`（`261203` 之前的历史 tag）保留在 GHCR，已拉取
   的用户不受影响；新包首次推送后默认 Private，需在 GitHub Packages 设置中手动
-  改为 Public。
+  改为 Public（`smartdns-pro-max-builder-base` 同理）。
 
 ## 2026-12-03：Docker 构建体系整合 + 发布镜像
 

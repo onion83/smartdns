@@ -14,6 +14,13 @@
 #   arm64: docker buildx build -f Dockerfile.builder-base --platform linux/arm64 \
 #            -t smartdns-builder-arm64-base .
 #
+# Alternatively pull the prebuilt toolchain image published by CI (no local
+# compiler toolchain needed; package must be Public on GitHub or you must be
+# logged in to ghcr.io), then retag it to the name the other Dockerfiles expect:
+#   docker pull ghcr.io/onion83/smartdns-pro-max-builder-base:amd64
+#   docker tag ghcr.io/onion83/smartdns-pro-max-builder-base:amd64 smartdns-builder-amd64-base
+# (same for :arm64 / smartdns-builder-arm64-base)
+#
 # To build with different versions:
 #   docker buildx build --build-arg OPENSSL_VERSION=4.0.0 --build-arg CURL_VERSION=8.19.0 \
 #     -f Dockerfile.builder-base --platform linux/amd64 -t smartdns-builder-amd64-base .

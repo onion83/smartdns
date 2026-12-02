@@ -14,9 +14,9 @@ On top of the upstream, this fork adds:
 | --- | --- |
 | **Geosite domain routing** | Full `geosite-dat` domain-list support: automatic download, change detection, hot reload, WebUI management |
 | **Rule-chain diagnostics** | Original `--check-domain-rule` CLI and WebUI rule inspector — see at a glance which rule a domain hits and which servers it queries |
-| **Online config editing** | Edit main and sub configuration files directly in the WebUI, with multi-file switching |
+| **Online config editing** | Edit main and sub configuration files directly in the WebUI, with multi-file switching, effective on save |
 | **Stability fixes** | Fixes real crashes: TCP ping use-after-free, fast_ping race condition, geosite reload crash, etc. |
-| **Multi-arch Docker** | Rebuilt build pipeline with amd64 / arm64 runtime images and a dev/debug image |
+| **Multi-arch Docker** | Out-of-the-box dual-architecture release image (sample configs and WebUI baked in), see the [Build Guide](doc/build_en.md) |
 
 ---
 
@@ -25,10 +25,11 @@ On top of the upstream, this fork adds:
 The image is a multi-arch manifest: `docker pull` automatically matches amd64 / arm64, no architecture pinning needed:
 
 ```shell
-docker run -d --name smartdns \
+docker run -d --name smartdns-pro-max \
   -p 53:53/udp -p 53:53 -p 6080:6080 \
   -v smartdns-data:/smartdns/data \
   -v smartdns-db:/smartdns/db \
+  -v smartdns-conf:/etc/smartdns \
   ghcr.io/onion83/smartdns-pro-max:latest
 ```
 
@@ -39,88 +40,33 @@ docker run -d --name smartdns \
 3. The image ships the geosite routing sample configs (`examples/conf`); subscription
    data is downloaded into the `/smartdns/data` volume on first start. The WebUI static
    files are baked into the image — no separate deployment needed;
-4. Other tags: `latest-amd64` / `latest-arm64` (architecture-pinned, rolling latest),
+4. **Config persistence**: `/etc/smartdns` is a volume too — it is seeded with the
+   example configs on first run, and everything you edit in the WebUI afterwards
+   lives in the `smartdns-conf` volume, surviving image upgrades and container
+   recreation. Note that sample configs shipped by a newer image never overwrite
+   an existing volume's config — diff manually if you want the new examples;
+5. Other tags: `latest-amd64` / `latest-arm64` (architecture-pinned, rolling latest),
    `<YYMMDD>` (version locked by date). If host ports are taken, remap freely, e.g.
    `-p 1053:53/udp -p 16080:6080`.
+
+![Geosite data viewer](doc/smartdns-pro-max_geosite-data-viewer.png)
 
 ---
 
 ## Highlights
 
-### 1. Geosite Domain Routing
-
-Introduce domain-list files (local lists or remote URLs) via the `geosite-dat` directive and route traffic by category:
-
-```conf
-# Sub-config geosite.conf
-geosite-updater 21600 --data-dir /data/apps/smartdns/data --diff-algo crc32 \
-    --http-use-etag yes --http-timeout 10 --http-retry 3 --http-retry-interval 3
-
-geosite-dat gfw      https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/gfw.list
-geosite-dat netflix  https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/netflix.list
-geosite-dat openai   https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/openai.list
-geosite-dat ads      https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ads-all.list
-geosite-dat apple    https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple.list
-geosite-dat site-ctc site-ctc.list
-```
-
-- **Automatic updates**: `geosite-updater` periodically downloads remote lists and detects changes via ETag / mtime / crc32 / md5, skipping reloads when nothing changed
-- **Hot reload**: list changes take effect immediately, no service restart required
-- **Sub-config aware**: geosite directives in the main config and in any `conf-file` sub-configs all take effect
-- **WebUI management**: visually browse each geosite data file — content, line count, and last-update time
-
-![Geosite data viewer](doc/smartdns-pro-max_geosite-data-viewer.png)
-
-Geosite configuration in the main config file editor:
+- **Geosite domain routing**: introduce local lists or remote URLs via `geosite-dat` and route traffic by category; `geosite-updater` downloads automatically and detects changes via ETag / mtime / crc32 / md5, skipping reloads when nothing changed and hot-reloading otherwise; full visual management in the WebUI. Complete syntax in the [Geosite Configuration Guide](doc/geosite-config_en.md)
 
 ![Geosite configuration](doc/smartdns-pro-max_geosite-command.png)
 
-### 2. Rule-Chain Diagnostics (Rule Inspector)
-
-The most common troubleshooting question — "why did this domain take this route?" — now has a direct answer.
-
-**CLI** (JSON output, script-friendly):
-
-```shell
-/usr/sbin/smartdns --check-domain-rule www.google.com -c /etc/smartdns/smartdns.conf
-```
-
-**WebUI**: enter a domain in "Settings → Rule Inspector" to see the complete rule-matching chain:
-
-- Matched rule IDs and actions (NAMESERVER / IPSET / NFTSET, etc.)
-- Cache status (HIT / MISS)
-- Server groups and every upstream server in each group
-- Real query results per server: status code, CNAME chain, returned IP list
-- Results displayed per `response-mode` (FIRST_PING_IP / FASTEST_RESPONSE), with full IPv6 server support
+- **Rule-chain diagnostics**: `--check-domain-rule` CLI (JSON output) and the WebUI rule inspector show matched rules and actions, cache status, server groups, and real per-server query results (status code / CNAME chain / IP list), with `response-mode` and IPv6 server support
 
 ![Rule inspector](doc/smartdns-pro-max_rule-inspect.png)
-
-### 3. Online Config Editing in WebUI
-
-Beyond the dashboard, query log, and upstream servers, the settings page now includes a config file editor: switch between and edit `smartdns.conf`, `dns-server.conf`, `misc.conf`, and `geosite.conf`, with changes taking effect on save.
+- **Online config editing**: switch between and edit multiple config files in the WebUI, effective on save
 
 ![Online config editing](doc/smartdns-pro-max_geosite-online-editor.png)
 
-### 4. Stability Fixes
-
-This fork fixes several crashes and race conditions present upstream:
-
-- **TCP ping use-after-free**: `speed-check-mode` with `tcp:443` could trigger UAF crashes — fixed, with the default speed-check strategy adjusted
-- **fast_ping race condition**: fixed the race between ping shutdown notification and event draining
-- **geosite reload crash**: config reload could replay a garbled argv due to `getopt_long_only` reordering — fixed with argument-copy protection
-- **HTTP/2 memory safety**: merged and tracked upstream HPACK / HTTP2 stream UAF fixes
-
-### 5. Multi-Arch Docker Builds
-
-Three Dockerfiles, each supporting both `amd64` / `arm64` (buildx selects the architecture automatically via `--platform`; the legacy builder requires an explicit `--build-arg TARGETARCH`):
-
-| Dockerfile | Purpose | Notes |
-| --- | --- | --- |
-| `Dockerfile.builder-base` | Prebuilt build environment | musl toolchain, Rust + bindgen, static OpenSSL / libcurl (/opt); built once per architecture |
-| `Dockerfile.builder` | Development/runtime image | dynamically linked binary + UI plugin, mount-friendly for debugging |
-| `Dockerfile.release` | Release image | fully static, ships `examples/conf` sample configs and the WebUI static files, ~33MB per architecture |
-
----
+- **Stability fixes**: several upstream crashes and race conditions fixed (TCP ping UAF, fast_ping race, geosite reload argv reordering, HTTP/2 memory safety) — details in the [Design Intent and Development History](doc/design-and-history_en.md)
 
 ## Upstream Core Features
 
@@ -147,45 +93,28 @@ The following capabilities are inherited from upstream [pymumu/smartdns](https:/
 
 ## Build
 
-**Local build**:
-
-```shell
-make
-```
+**Local build**: `make` (add `make WITH_UI=1` for the UI plugin; FFI needs the Linux toolchain — on macOS use Docker)
 
 **Docker build** (recommended, multi-arch):
 
 ```shell
-# 1) Build environment image (once per architecture, ~5 min)
-docker buildx build -f Dockerfile.builder-base --platform linux/amd64 -t smartdns-builder-amd64-base .
-docker buildx build -f Dockerfile.builder-base --platform linux/arm64 -t smartdns-builder-arm64-base .
+# Pull the CI-prebuilt toolchain image (no compiler toolchain to install locally):
+docker pull ghcr.io/onion83/smartdns-pro-max-builder-base:amd64
+docker tag  ghcr.io/onion83/smartdns-pro-max-builder-base:amd64 smartdns-builder-amd64-base
 
-# 2) Runtime image (~2 min)
-docker buildx build -f Dockerfile.builder --platform linux/amd64 -t smartdns-dynamic-amd64 .
-docker buildx build -f Dockerfile.builder --platform linux/arm64 -t smartdns-dynamic-arm64 .
-
-# 3) Release image (fully static, with sample configs and WebUI baked in)
+# Release image (fully static, with sample configs and WebUI baked in):
 docker buildx build -f Dockerfile.release --platform linux/amd64 -t smartdns-release-amd64 .
-
-# The legacy builder (DOCKER_BUILDKIT=0) does not set TARGETARCH automatically:
-# docker build -f Dockerfile.release --build-arg TARGETARCH=amd64 --platform linux/amd64 -t smartdns-release-amd64 .
 ```
 
-The release image works out of the box (sample configs, WebUI, data directories ready):
-
-```shell
-docker run -d --name smartdns -p 53:53/udp -p 53:53 -p 6080:6080 \
-  -v smartdns-data:/smartdns/data -v smartdns-db:/smartdns/db \
-  -v smartdns-www:/smartdns/www \
-  smartdns-release-amd64
-```
+For the full three-step build flow, Dockerfile overview, and GitHub Actions automated
+builds, see the [Build Guide](doc/build_en.md).
 
 SmartDNS also provides packaging scripts (`package/build-pkg.sh`) for LuCI, Debian, OpenWrt, and Optware packages.
 
-**WebUI**: the companion WebUI frontend lives in the separate repo [onion83/smartdns-webui](https://github.com/onion83/smartdns-webui); the in-plugin source is under [smartdns-ui plugin](plugin/smartdns-ui/), built with Next.js (`npm run build`).
-
 ## Documentation
 
+- [Quick Start](#quick-start-docker) — one command to run
+- [Build Guide](doc/build_en.md) ([中文](doc/build.md)) — Docker image set, build steps, CI automated builds
 - [Design Intent and Development History](doc/design-and-history_en.md) ([中文](doc/design-and-history.md)) — design goals, architecture layers, major development history, and pitfalls solved in this fork
 - [Geosite Configuration Guide](doc/geosite-config_en.md) ([中文](doc/geosite-config.md)) — full syntax and parameters of `geosite-updater` / `geosite-dat` / `geosite-set` / `domain-rules`
 

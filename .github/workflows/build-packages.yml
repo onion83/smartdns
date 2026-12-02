@@ -579,18 +579,36 @@ jobs:
           IMAGE="ghcr.io/$(echo '${{ github.repository_owner }}' | tr 'A-Z' 'a-z')/smartdns-pro-max"
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
 
-      - name: Build base builder image (native arch, ~5 min)
-        run: |
-          docker buildx build -f Dockerfile.builder-base \
-            --platform linux/${{ matrix.arch }} \
-            -t smartdns-builder-${{ matrix.arch }}-base --load .
-
       - name: Login to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+
+      # Reuse the prebuilt toolchain image from GHCR when it exists
+      # (saves ~5 min of OpenSSL/curl compilation per run); otherwise
+      # build it once and push it so later runs — and external users
+      # who want to compile smartdns themselves — can just pull it
+      # instead of assembling a whole cross-compile toolchain locally.
+      - name: Fetch or build base builder image
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          BASE="smartdns-builder-${{ matrix.arch }}-base"
+          BIMG="${IMAGE}-builder-base:${{ matrix.arch }}"
+          if docker pull "${BIMG}"; then
+            docker tag "${BIMG}" "${BASE}"
+            echo "base: pulled from GHCR"
+          else
+            echo "base: not on GHCR yet, building (~5 min)..."
+            docker buildx build -f Dockerfile.builder-base \
+              --platform linux/${{ matrix.arch }} \
+              -t "${BASE}" -t "${BIMG}" --load .
+            # Best effort: a transient GHCR failure must not fail the
+            # whole run just because the cache could not be updated
+            docker push "${BIMG}" || echo "WARNING: base image push failed (non-fatal)"
+          fi
 
       - name: Build and push release image (native arch, ~2 min)
         env:

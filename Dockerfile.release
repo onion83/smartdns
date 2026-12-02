@@ -25,9 +25,9 @@
 #            -t smartdns-release-arm64 .
 #
 # Run:
-#   docker run -d --name smartdns -p 53:53/udp -p 53:53 -p 6080:6080 \
+#   docker run -d --name smartdns-pro-max -p 53:53/udp -p 53:53 -p 6080:6080 \
 #     -v smartdns-data:/smartdns/data -v smartdns-db:/smartdns/db \
-#     -v smartdns-www:/smartdns/www \
+#     -v smartdns-www:/smartdns/www -v smartdns-conf:/etc/smartdns \
 #     smartdns-release-amd64
 
 ARG TARGETARCH
@@ -92,14 +92,18 @@ COPY --from=builder /build/examples/conf/ /etc/smartdns/conf/
 COPY www-out/ /smartdns/www/
 
 # Persistent data directories:
-#   /smartdns/data — geosite subscription cache (-data-dir of geosite-updater)
-#   /smartdns/db   — plugin database (data-dir)
-#   /smartdns/www  — WebUI static files (smartdns-ui.www-root, mount to override)
+#   /smartdns/data   — geosite subscription cache (-data-dir of geosite-updater)
+#   /smartdns/db     — plugin database (data-dir) + persistent DNS cache file
+#   /smartdns/www    — WebUI static files (smartdns-ui.www-root, mount to override)
+#   /etc/smartdns    — configuration; seeded from the baked-in example configs
+#                      on first run, so WebUI edits survive container recreation
+#                      (upgrades never overwrite an existing volume's config —
+#                      diff manually if a new image ships new examples)
 # (chmod of binaries already done in the builder stage to avoid duplicating
 # them into an extra image layer here)
 RUN mkdir -p /smartdns/data /smartdns/db /smartdns/www
 
-VOLUME ["/smartdns/data", "/smartdns/db", "/smartdns/www"]
+VOLUME ["/smartdns/data", "/smartdns/db", "/smartdns/www", "/etc/smartdns"]
 
 EXPOSE 53/udp 53/tcp 6080/tcp
 

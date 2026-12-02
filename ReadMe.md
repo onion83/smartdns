@@ -14,9 +14,9 @@ SmartDNS 是一个运行在本地的 DNS 服务器，接受本地客户端的 DN
 | --- | --- |
 | **Geosite 域名分流** | 完整支持 `geosite-dat` 域名列表：自动下载、变更检测、热重载、WebUI 管理 |
 | **规则链诊断** | 独创 `--check-domain-rule` CLI 与 WebUI 规则检查器，一眼看清域名命中哪条规则、走了哪台服务器 |
-| **配置在线编辑** | WebUI 直接编辑主配置与子配置文件，支持多文件切换 |
+| **配置在线编辑** | WebUI 直接编辑主配置与子配置文件，支持多文件切换，保存即时生效 |
 | **稳定性增强** | 修复 TCP ping use-after-free、fast_ping 竞态、geosite reload 崩溃等真实崩溃问题 |
-| **Docker 多架构** | 重构构建管线，提供 amd64 / arm64 运行镜像与开发调试镜像 |
+| **Docker 多架构** | 双架构发布镜像开箱即用（内嵌示例配置与 WebUI），详见[构建指南](doc/build.md) |
 
 ---
 
@@ -25,10 +25,11 @@ SmartDNS 是一个运行在本地的 DNS 服务器，接受本地客户端的 DN
 镜像为 multi-arch manifest，`docker pull` 会自动匹配 amd64 / arm64，无需手动选架构：
 
 ```shell
-docker run -d --name smartdns \
+docker run -d --name smartdns-pro-max \
   -p 53:53/udp -p 53:53 -p 6080:6080 \
   -v smartdns-data:/smartdns/data \
   -v smartdns-db:/smartdns/db \
+  -v smartdns-conf:/etc/smartdns \
   ghcr.io/onion83/smartdns-pro-max:latest
 ```
 
@@ -38,87 +39,30 @@ docker run -d --name smartdns \
    `smartdns-ui.password` 配置项自定义）；
 3. 镜像已内置 geosite 分流示例配置（`examples/conf`），首次启动会自动下载订阅数据到
    `/smartdns/data` 卷；WebUI 静态文件已打包在镜像内，无需单独部署；
-4. 其他标签：`latest-amd64` / `latest-arm64`（锁定架构的最新版）、`<YYMMDD>`
+4. **配置持久化**：`/etc/smartdns` 也是卷——首次运行自动灌入示例配置，之后在 WebUI
+   中编辑保存的配置都存在 `smartdns-conf` 卷里，升级 / 重建容器不会丢失。注意镜像
+   升级带来的新示例配置不会覆盖卷中已有的配置，需要时可自行对比取用；
+5. 其他标签：`latest-amd64` / `latest-arm64`（锁定架构的最新版）、`<YYMMDD>`
    （按日期锁定版本）；主机端口被占用时可自由映射，如 `-p 1053:53/udp -p 16080:6080`。
+
+![Geosite 数据查看器](doc/smartdns-pro-max_geosite-data-viewer.png)
 
 ---
 
 ## 特色功能
 
-### 1. Geosite 域名分流
-
-通过 `geosite-dat` 指令引入域名列表文件（本地 list 或远程 URL），按主题分组分流：
-
-```conf
-# 子配置 geosite.conf
-geosite-updater 21600 --data-dir /data/apps/smartdns/data --diff-algo crc32 \
-    --http-use-etag yes --http-timeout 10 --http-retry 3 --http-retry-interval 3
-
-geosite-dat gfw      https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/gfw.list
-geosite-dat netflix  https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/netflix.list
-geosite-dat openai   https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/openai.list
-geosite-dat ads      https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ads-all.list
-geosite-dat apple    https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple.list
-geosite-dat site-ctc site-ctc.list
-```
-
-- **自动更新**：`geosite-updater` 周期性下载远程列表，基于 ETag / mtime / crc32 / md5 做变更检测，内容无变化时自动跳过重载
-- **热重载**：列表文件变更后无需重启服务，规则即时生效
-- **子配置感知**：主配置与 `conf-file` 引入的子配置中的 geosite 指令统一生效
-- **WebUI 管理**：可视化选择、查看每个 geosite 数据文件的内容、行数与更新时间
-
-![Geosite 数据查看器](doc/smartdns-pro-max_geosite-data-viewer.png)
-
-主配置文件编辑器中的 geosite 配置示例：
+- **Geosite 域名分流**：通过 `geosite-dat` 引入本地 list 或远程 URL 域名列表，按主题分组分流；`geosite-updater` 自动下载并基于 ETag / mtime / crc32 / md5 检测变更，内容无变化自动跳过重载，有变化则热重载即时生效；WebUI 可视化管理每个数据源。完整语法见 [Geosite 配置说明](doc/geosite-config.md)
 
 ![Geosite 配置](doc/smartdns-pro-max_geosite-command.png)
 
-### 2. 规则链诊断（规则检查器）
-
-排障时最常问的问题——"这个域名为什么走了这条分流？"——现在有了直接答案。
-
-**CLI 方式**（输出 JSON，便于脚本化）：
-
-```shell
-/usr/sbin/smartdns --check-domain-rule www.google.com -c /etc/smartdns/smartdns.conf
-```
-
-**WebUI 方式**：在「设置 → 规则检查器」中输入域名，即可看到完整的规则匹配链：
-
-- 命中的规则 ID 与动作（NAMESERVER / IPSET / NFTSET 等）
-- Cache 状态（HIT / MISS）
-- 服务器组与组内全部上游服务器
-- 每台服务器的真实查询结果：状态码、CNAME 链、返回的 IP 列表
-- 支持解析结果按 `response-mode` 展示（FIRST_PING_IP / FASTEST_RESPONSE），完整支持 IPv6 服务器
+- **规则链诊断**：`--check-domain-rule` CLI（JSON 输出）与 WebUI 规则检查器，展示命中的规则与动作、Cache 状态、服务器组、每台服务器的真实查询结果（状态码 / CNAME 链 / IP 列表），支持 `response-mode` 与 IPv6 服务器
 
 ![规则检查器](doc/smartdns-pro-max_rule-inspect.png)
-
-### 3. WebUI 配置在线编辑
-
-仪表盘、查询日志、上游服务器之外，新增设置页的配置文件编辑器：`smartdns.conf`、`dns-server.conf`、`misc.conf`、`geosite.conf` 多文件切换编辑，保存即时生效。
+- **配置在线编辑**：WebUI 中多配置文件切换编辑，保存即时生效
 
 ![在线配置编辑](doc/smartdns-pro-max_geosite-online-editor.png)
 
-### 4. 稳定性修复
-
-本分支修复了多处上游存在的崩溃与竞态问题：
-
-- **TCP ping use-after-free**：`speed-check-mode` 使用 `tcp:443` 测速时可能触发 UAF 崩溃，已修复并调整默认测速策略
-- **fast_ping 竞态**：ping 关闭通知与事件排空的竞态条件修复
-- **geosite reload 崩溃**：配置重载时 `getopt_long_only` 重排 argv 导致的重放异常，已通过参数拷贝保护修复
-- **HTTP/2 内存安全**：合入并跟进上游 HPACK / HTTP2 流相关 UAF 修复
-
-### 5. Docker 多架构构建
-
-三份 Dockerfile 均同时支持 `amd64` / `arm64`（`buildx` 按 `--platform` 自动选择架构；legacy builder 需显式传 `--build-arg TARGETARCH`）：
-
-| Dockerfile | 用途 | 说明 |
-| --- | --- | --- |
-| `Dockerfile.builder-base` | 预置编译环境 | musl 工具链、Rust + bindgen、静态 OpenSSL / libcurl（/opt），每架构构建一次 |
-| `Dockerfile.builder` | 开发/运行镜像 | 动态链接二进制 + UI 插件，可挂载调试 |
-| `Dockerfile.release` | 发布镜像 | 全静态链接，内嵌 `examples/conf` 示例配置与 WebUI 静态文件，单架构仅约 33MB |
-
----
+- **稳定性增强**：修复多处上游崩溃与竞态问题（TCP ping UAF、fast_ping 竞态、geosite reload argv 重排、HTTP/2 内存安全），详情见[设计意图与开发历史](doc/design-and-history.md)
 
 ## 上游核心特性
 
@@ -143,48 +87,30 @@ geosite-dat site-ctc site-ctc.list
 3. 上游返回 IP 列表后，SmartDNS 检测本地访问速度最快的服务器 IP；
 4. 将最快 IP 返回给本地客户端。
 
-## 编译
+## 构建
 
-**本地编译**：
-
-```shell
-make
-```
+**本地编译**：`make`（含 UI 插件用 `make WITH_UI=1`；FFI 依赖 Linux 工具链，macOS 请用 Docker）
 
 **Docker 构建**（推荐，多架构）：
 
 ```shell
-# 1) 编译环境镜像（每架构构建一次，约 5 分钟）
-docker buildx build -f Dockerfile.builder-base --platform linux/amd64 -t smartdns-builder-amd64-base .
-docker buildx build -f Dockerfile.builder-base --platform linux/arm64 -t smartdns-builder-arm64-base .
+# 编译环境镜像可直接拉取 CI 预构建版本（免装任何编译工具链）：
+docker pull ghcr.io/onion83/smartdns-pro-max-builder-base:amd64
+docker tag  ghcr.io/onion83/smartdns-pro-max-builder-base:amd64 smartdns-builder-amd64-base
 
-# 2) 运行镜像（约 2 分钟）
-docker buildx build -f Dockerfile.builder --platform linux/amd64 -t smartdns-dynamic-amd64 .
-docker buildx build -f Dockerfile.builder --platform linux/arm64 -t smartdns-dynamic-arm64 .
-
-# 3) 发布镜像（全静态，内嵌示例配置与 WebUI）
+# 发布镜像（全静态，内嵌示例配置与 WebUI）：
 docker buildx build -f Dockerfile.release --platform linux/amd64 -t smartdns-release-amd64 .
-
-# legacy builder（DOCKER_BUILDKIT=0）不会自动设置 TARGETARCH，必须显式传：
-# docker build -f Dockerfile.release --build-arg TARGETARCH=amd64 --platform linux/amd64 -t smartdns-release-amd64 .
 ```
 
-发布镜像开箱即用（示例配置、WebUI、数据目录均已就绪）：
-
-```shell
-docker run -d --name smartdns -p 53:53/udp -p 53:53 -p 6080:6080 \
-  -v smartdns-data:/smartdns/data -v smartdns-db:/smartdns/db \
-  -v smartdns-www:/smartdns/www \
-  smartdns-release-amd64
-```
+完整的三步构建流程、Dockerfile 说明与 GitHub Actions 自动构建见[构建指南](doc/build.md)。
 
 SmartDNS 同样提供编译脚本（`package/build-pkg.sh`），支持 LuCI、Debian、OpenWrt 和 Optware 安装包。
 
-**WebUI**：本分支配套的 WebUI 前端见独立仓库 [onion83/smartdns-webui](https://github.com/onion83/smartdns-webui)，插件形态源码见 [smartdns-ui 插件](plugin/smartdns-ui/)，基于 Next.js 构建（`npm run build`）。
-
 ## 文档
 
-- [设计意图与开发历史](doc/design-and-history.md)（[English](doc/design-and-history_en.md)） — 本分支的设计目标、架构分层、主要历史修改与踩坑记录
+- [快速体验](#快速体验docker) — 一条命令跑起来
+- [构建指南](doc/build.md)（[English](doc/build_en.md)） — Docker 镜像体系、构建步骤、CI 自动构建
+- [设计意图与开发历史](doc/design-and-history.md)（[English](doc/design-and-history_en.md)） — 设计目标、架构分层、主要历史修改与踩坑记录
 - [Geosite 配置说明](doc/geosite-config.md)（[English](doc/geosite-config_en.md)） — `geosite-updater` / `geosite-dat` / `geosite-set` / `domain-rules` 完整语法指令与参数说明
 
 ## 上游使用文档
