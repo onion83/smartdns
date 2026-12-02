@@ -49,8 +49,10 @@
 # in) and push it to GHCR. The "docker-publish" job then merges the
 # two per-arch images into one multi-arch manifest:
 #
-#   ghcr.io/<owner>/smartdns:<YYMMDD>   (Asia/Shanghai date)
+#   ghcr.io/<owner>/smartdns:<YYMMDD>    (Asia/Shanghai date)
 #   ghcr.io/<owner>/smartdns:latest
+#   ghcr.io/<owner>/smartdns:latest-amd64 / :latest-arm64
+#                                        (pinned architecture, rolling)
 #
 # The per-arch intermediate tags <YYMMDD>-amd64 / <YYMMDD>-arm64 stay
 # in the package for traceability. Publishing can be skipped with the
@@ -602,19 +604,23 @@ jobs:
             --push .
           echo "== pushed ${IMAGE}:${DATE}-${{ matrix.arch }} =="
 
-      - name: Smoke test (run container, check API)
+      - name: Smoke test (run container, check API + DNS)
         env:
           IMAGE: ${{ steps.image.outputs.image }}
           DATE: ${{ needs.www.outputs.date }}
         run: |
-          # Pull the just-pushed image and verify the API answers;
-          # DNS/network checks inside the container need no extra
-          # tools beyond what the image ships.
+          # Pull the just-pushed image and verify it actually works:
+          # 1) the plugin HTTP API answers (published host port 16080)
+          # 2) DNS resolution works via the published UDP port 16053
+          #    (the container always binds :53 inside its own network
+          #    namespace, so no host port-53 conflict is possible)
+          sudo apt-get update -qq && sudo apt-get install -y -qq dnsutils >/dev/null
           docker run --rm -d --name smoke \
-            -p 16080:6080 "${IMAGE}:${DATE}-${{ matrix.arch }}"
+            -p 16080:6080 -p 16053:53/udp "${IMAGE}:${DATE}-${{ matrix.arch }}"
           ok=0
           for i in $(seq 1 20); do
-            if curl -fsS http://127.0.0.1:6080/api/server/version | grep -q smartdns; then
+            # curl the PUBLISHED host port (16080), not 6080
+            if curl -fsS http://127.0.0.1:16080/api/server/version | grep -q smartdns; then
               ok=1
               break
             fi
@@ -626,7 +632,22 @@ jobs:
             docker rm -f smoke || true
             exit 1
           fi
-          echo "API OK: $(curl -fsS http://127.0.0.1:6080/api/server/version)"
+          echo "API OK: $(curl -fsS http://127.0.0.1:16080/api/server/version)"
+          dok=0
+          for i in 1 2 3; do
+            if dig +time=2 +tries=1 @127.0.0.1 -p 16053 google.com +short | grep -qE '[0-9a-f:.]'; then
+              dok=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "${dok}" != "1" ]; then
+            echo "DNS check failed" >&2
+            docker logs smoke 2>&1 | tail -40 || true
+            docker rm -f smoke || true
+            exit 1
+          fi
+          echo "DNS OK: $(dig +time=2 +tries=1 +short @127.0.0.1 -p 16053 google.com | head -2 | tr '\n' ' ')"
           docker rm -f smoke
 
   # Merge the two per-arch images into a single multi-arch manifest so
@@ -654,6 +675,13 @@ jobs:
           IMAGE: ${{ steps.image.outputs.image }}
           DATE: ${{ needs.www.outputs.date }}
         run: |
+          # Per-arch rolling tags (pinned architecture, always newest)
+          docker buildx imagetools create \
+            -t "${IMAGE}:latest-amd64" "${IMAGE}:${DATE}-amd64"
+          docker buildx imagetools create \
+            -t "${IMAGE}:latest-arm64" "${IMAGE}:${DATE}-arm64"
+          # Multi-arch manifest: docker picks the right architecture
+          # automatically on pull
           docker buildx imagetools create \
             -t "${IMAGE}:${DATE}" \
             -t "${IMAGE}:latest" \

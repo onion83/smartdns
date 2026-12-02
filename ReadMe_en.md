@@ -20,6 +20,31 @@ On top of the upstream, this fork adds:
 
 ---
 
+## Quick Start (Docker)
+
+The image is a multi-arch manifest: `docker pull` automatically matches amd64 / arm64, no architecture pinning needed:
+
+```shell
+docker run -d --name smartdns \
+  -p 53:53/udp -p 53:53 -p 6080:6080 \
+  -v smartdns-data:/smartdns/data \
+  -v smartdns-db:/smartdns/db \
+  ghcr.io/onion83/smartdns:latest
+```
+
+1. Point your devices (PC / phone / router) at the Docker host IP as their DNS server to start resolving;
+2. Open `http://<host-ip>:6080` for the WebUI. Default account is `admin` / `password` —
+   **change it immediately under "Settings → Change Password"** after the first login
+   (or customize via the `smartdns-ui.user` / `smartdns-ui.password` config options);
+3. The image ships the geosite routing sample configs (`examples/conf`); subscription
+   data is downloaded into the `/smartdns/data` volume on first start. The WebUI static
+   files are baked into the image — no separate deployment needed;
+4. Other tags: `latest-amd64` / `latest-arm64` (architecture-pinned, rolling latest),
+   `<YYMMDD>` (version locked by date). If host ports are taken, remap freely, e.g.
+   `-p 1053:53/udp -p 16080:6080`.
+
+---
+
 ## Highlights
 
 ### 1. Geosite Domain Routing

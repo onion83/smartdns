@@ -20,6 +20,29 @@ SmartDNS 是一个运行在本地的 DNS 服务器，接受本地客户端的 DN
 
 ---
 
+## 快速体验（Docker）
+
+镜像为 multi-arch manifest，`docker pull` 会自动匹配 amd64 / arm64，无需手动选架构：
+
+```shell
+docker run -d --name smartdns \
+  -p 53:53/udp -p 53:53 -p 6080:6080 \
+  -v smartdns-data:/smartdns/data \
+  -v smartdns-db:/smartdns/db \
+  ghcr.io/onion83/smartdns:latest
+```
+
+1. 将设备（电脑 / 手机 / 路由器）的 DNS 服务器指向运行 Docker 的主机 IP，即可开始解析；
+2. 浏览器打开 `http://<主机IP>:6080` 进入 WebUI。默认账号 `admin` / 密码 `password`，
+   **登录后请立即在「设置 → 修改密码」中更改**（也可用 `smartdns-ui.user` /
+   `smartdns-ui.password` 配置项自定义）；
+3. 镜像已内置 geosite 分流示例配置（`examples/conf`），首次启动会自动下载订阅数据到
+   `/smartdns/data` 卷；WebUI 静态文件已打包在镜像内，无需单独部署；
+4. 其他标签：`latest-amd64` / `latest-arm64`（锁定架构的最新版）、`<YYMMDD>`
+   （按日期锁定版本）；主机端口被占用时可自由映射，如 `-p 1053:53/udp -p 16080:6080`。
+
+---
+
 ## 特色功能
 
 ### 1. Geosite 域名分流
