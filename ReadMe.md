@@ -45,20 +45,20 @@ docker run -d --name smartdns-pro-max \
 5. 其他标签：`latest-amd64` / `latest-arm64`（锁定架构的最新版）、`<YYMMDD>`
    （按日期锁定版本）；主机端口被占用时可自由映射，如 `-p 1053:53/udp -p 16080:6080`。
 
-![Geosite 数据查看器](doc/smartdns-pro-max_geosite-data-viewer.png)
+![Geosite 配置](doc/smartdns-pro-max_geosite-command.png)
 
 ---
 
 ## 特色功能
 
-- **Geosite 域名分流**：通过 `geosite-dat` 引入本地 list 或远程 URL 域名列表，按主题分组分流；`geosite-updater` 自动下载并基于 ETag / mtime / crc32 / md5 检测变更，内容无变化自动跳过重载，有变化则热重载即时生效；WebUI 可视化管理每个数据源。完整语法见 [Geosite 配置说明](doc/geosite-config.md)
+- **Geosite 域名分流**：通过 `geosite-dat` 引入本地 list 或远程 URL 域名列表，以 `geosite-set` 进行多源数据组合，配合 `domain-rules` 执行不同的规则。`geosite-updater` 定时自动下载并基于 ETag / mtime / crc32 / md5 检测变更，内容有变化则热重载即时生效；WebUI 可视化管理每个数据源。每条 `geosite-dat` 可独立配置拉取时间，适应不同列表的频率。完整语法见 [Geosite 配置说明](doc/geosite-config.md)
 
-![Geosite 配置](doc/smartdns-pro-max_geosite-command.png)
+![Geosite 数据查看器](doc/smartdns-pro-max_geosite-data-viewer.png)
 
 - **规则链诊断**：`--check-domain-rule` CLI（JSON 输出）与 WebUI 规则检查器，展示命中的规则与动作、Cache 状态、服务器组、每台服务器的真实查询结果（状态码 / CNAME 链 / IP 列表），支持 `response-mode` 与 IPv6 服务器
 
 ![规则检查器](doc/smartdns-pro-max_rule-inspect.png)
-- **配置在线编辑**：WebUI 中多配置文件切换编辑，保存即时生效
+- **配置在线编辑**：WebUI 中多配置文件切换编辑，保存即时生效。**仅限于 geosite 的数据内容变更**，如果涉及到其他指令和配置修改，仍需重启。
 
 ![在线配置编辑](doc/smartdns-pro-max_geosite-online-editor.png)
 
@@ -78,7 +78,7 @@ docker run -d --name smartdns-pro-max \
 - **IPv4 / IPv6 双栈**、**DNS64**
 - **多平台**：树莓派、OpenWrt、华硕路由器、WSL
 
-## 架构
+## 原始架构图
 
 <p align="center"><img src="doc/architecture.png" alt="Architecture" width="600"></p>
 
@@ -117,10 +117,10 @@ SmartDNS 同样提供编译脚本（`package/build-pkg.sh`），支持 LuCI、De
 
 完整配置文档请参考上游官网：[https://pymumu.github.io/smartdns](https://pymumu.github.io/smartdns)
 
-## 致谢
+## 致谢与捐赠
 
 本项目基于上游 [pymumu/smartdns](https://github.com/pymumu/smartdns) 开发，感谢原作者 [@nickpeng](https://github.com/pymumu) 及所有上游贡献者的工作。
 
 ## 开源声明
 
-SmartDNS 基于 GPL V3 协议开源，本分支亦顺延此准则。
+SmartDNS 基于 GPL V3 协议开源，本分支亦遵循同一准则。
