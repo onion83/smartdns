@@ -128,4 +128,4 @@ This project is based on upstream [pymumu/smartdns](https://github.com/pymumu/sm
 
 ## License
 
-SmartDNS is open source under the GPL V3 license.
+SmartDNS is open source under the GPL V3 license, and this fork follows the same terms.

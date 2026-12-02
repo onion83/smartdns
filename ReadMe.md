@@ -123,4 +123,4 @@ SmartDNS 同样提供编译脚本（`package/build-pkg.sh`），支持 LuCI、De
 
 ## 开源声明
 
-SmartDNS 基于 GPL V3 协议开源。
+SmartDNS 基于 GPL V3 协议开源，本分支亦顺延此准则。
