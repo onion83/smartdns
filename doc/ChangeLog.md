@@ -2,6 +2,16 @@
 
 > SmartDNS Pro Max（`feature/geosite` 分支）变更记录。按日期倒序排列。
 
+## 2026-12-03：GHCR 包名改为 `smartdns-pro-max`
+
+- Docker 镜像发布路径从 `ghcr.io/onion83/smartdns` 改为
+  `ghcr.io/onion83/smartdns-pro-max`，与仓库名一致。workflow 镜像名拼接处
+  （`docker-image` / `docker-publish` 两个 job 的 "Lowercase image name" 步骤）、
+  文件头注释与 `ReadMe{,_en}.md` 快速体验章节同步更新。
+- 旧包 `ghcr.io/onion83/smartdns`（`261203` 之前的历史 tag）保留在 GHCR，已拉取
+  的用户不受影响；新包首次推送后默认 Private，需在 GitHub Packages 设置中手动
+  改为 Public。
+
 ## 2026-12-03：Docker 构建体系整合 + 发布镜像
 
 ### Dockerfile 双架构合一

@@ -29,7 +29,7 @@ docker run -d --name smartdns \
   -p 53:53/udp -p 53:53 -p 6080:6080 \
   -v smartdns-data:/smartdns/data \
   -v smartdns-db:/smartdns/db \
-  ghcr.io/onion83/smartdns:latest
+  ghcr.io/onion83/smartdns-pro-max:latest
 ```
 
 1. 将设备（电脑 / 手机 / 路由器）的 DNS 服务器指向运行 Docker 的主机 IP，即可开始解析；

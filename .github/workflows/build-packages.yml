@@ -49,9 +49,9 @@
 # in) and push it to GHCR. The "docker-publish" job then merges the
 # two per-arch images into one multi-arch manifest:
 #
-#   ghcr.io/<owner>/smartdns:<YYMMDD>    (Asia/Shanghai date)
-#   ghcr.io/<owner>/smartdns:latest
-#   ghcr.io/<owner>/smartdns:latest-amd64 / :latest-arm64
+#   ghcr.io/<owner>/smartdns-pro-max:<YYMMDD>    (Asia/Shanghai date)
+#   ghcr.io/<owner>/smartdns-pro-max:latest
+#   ghcr.io/<owner>/smartdns-pro-max:latest-amd64 / :latest-arm64
 #                                        (pinned architecture, rolling)
 #
 # The per-arch intermediate tags <YYMMDD>-amd64 / <YYMMDD>-arm64 stay
@@ -576,7 +576,7 @@ jobs:
         run: |
           # GHCR requires lowercase image paths; repository_owner is
           # usually already lowercase, but normalize defensively.
-          IMAGE="ghcr.io/$(echo '${{ github.repository_owner }}' | tr 'A-Z' 'a-z')/smartdns"
+          IMAGE="ghcr.io/$(echo '${{ github.repository_owner }}' | tr 'A-Z' 'a-z')/smartdns-pro-max"
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
 
       - name: Build base builder image (native arch, ~5 min)
@@ -660,7 +660,7 @@ jobs:
       - name: Lowercase image name
         id: image
         run: |
-          IMAGE="ghcr.io/$(echo '${{ github.repository_owner }}' | tr 'A-Z' 'a-z')/smartdns"
+          IMAGE="ghcr.io/$(echo '${{ github.repository_owner }}' | tr 'A-Z' 'a-z')/smartdns-pro-max"
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
 
       - name: Login to GHCR

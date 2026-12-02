@@ -29,7 +29,7 @@ docker run -d --name smartdns \
   -p 53:53/udp -p 53:53 -p 6080:6080 \
   -v smartdns-data:/smartdns/data \
   -v smartdns-db:/smartdns/db \
-  ghcr.io/onion83/smartdns:latest
+  ghcr.io/onion83/smartdns-pro-max:latest
 ```
 
 1. Point your devices (PC / phone / router) at the Docker host IP as their DNS server to start resolving;
