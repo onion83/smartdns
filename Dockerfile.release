@@ -1,0 +1,108 @@
+# Fully static-linked smartdns release image — works for BOTH linux/amd64 and linux/arm64.
+# Binary and UI plugin are statically linked (STATIC_DEPS=1) against
+# /opt/openssl and /opt/curl from the builder base — no shared libs needed
+# (except libgcc_s.so.1 for backtrace/unwind support).
+#
+# Includes example configuration files from examples/conf, installed to
+# /etc/smartdns/ (main config) and /etc/smartdns/conf/ (sub-configs, loaded
+# via `conf-file conf/*.conf` relative to the main config directory).
+#
+# Architecture selection (TARGETARCH):
+#   - buildx: set automatically, just pass --platform linux/amd64 or linux/arm64
+#   - legacy builder (DOCKER_BUILDKIT=0): TARGETARCH is NOT set automatically,
+#     REQUIRED: --build-arg TARGETARCH=amd64 (or arm64)
+#
+# Prerequisite: Build the base builder image ONCE per architecture (~5 min):
+#   amd64: docker buildx build -f Dockerfile.builder-base --platform linux/amd64 \
+#            -t smartdns-builder-amd64-base .
+#   arm64: docker buildx build -f Dockerfile.builder-base --platform linux/arm64 \
+#            -t smartdns-builder-arm64-base .
+#
+# Build the release image (~2 min):
+#   amd64: docker buildx build -f Dockerfile.release --platform linux/amd64 \
+#            -t smartdns-release-amd64 .
+#   arm64: docker buildx build -f Dockerfile.release --platform linux/arm64 \
+#            -t smartdns-release-arm64 .
+#
+# Run:
+#   docker run -d --name smartdns -p 53:53/udp -p 53:53 -p 6080:6080 \
+#     -v smartdns-data:/smartdns/data -v smartdns-db:/smartdns/db \
+#     -v smartdns-www:/smartdns/www \
+#     smartdns-release-amd64
+
+ARG TARGETARCH
+FROM smartdns-builder-${TARGETARCH}-base AS builder
+
+ARG TARGETARCH
+
+# Source code (examples/ provides the packaged default configuration)
+COPY Makefile /build/Makefile
+COPY src/ /build/src/
+COPY plugin/ /build/plugin/
+COPY systemd/ /build/systemd/
+COPY etc/ /build/etc/
+COPY examples/ /build/examples/
+
+# Drop any stale Rust incremental-build cache copied from the host so the
+# plugin is always rebuilt from current sources
+RUN rm -rf /build/plugin/smartdns-ui/target
+
+# Build fully static binary + UI plugin
+# zstd-static/brotli-static needed for STATIC_DEPS linking (older builder-base
+# images may not include them; the current Dockerfile.builder-base has them)
+RUN apk add --no-cache zstd-static brotli-static && \
+    cd /build && \
+    echo "=== Building smartdns (static release ${TARGETARCH}) ===" && \
+    make clean && make WITH_UI=1 OPTIMIZE_SIZE=1 STATIC_DEPS=1 -j$(nproc) 2>&1 && \
+    echo "=== Done ==="
+
+# Verify outputs
+RUN chmod 755 /build/src/smartdns /build/plugin/smartdns-ui/target/smartdns_ui.so && \
+    echo "=== Binary ===" && \
+    ls -lh /build/src/smartdns && file /build/src/smartdns && \
+    (ldd /build/src/smartdns 2>&1 | grep -q "not a dynamic" && echo "binary: static OK") || true && \
+    echo "=== UI Plugin ===" && \
+    ls -lh /build/plugin/smartdns-ui/target/smartdns_ui.so && \
+    file /build/plugin/smartdns-ui/target/smartdns_ui.so && \
+    echo "=== Example configs ===" && \
+    ls -lh /build/examples/conf/ && \
+    echo "=== OK ==="
+
+# --- Runtime image ---
+FROM alpine:3.24
+# Minimal runtime deps only:
+#   libgcc          — libgcc_s.so.1, hard DT_NEEDED of both the binary and
+#                     the UI plugin (backtrace/unwind support)
+#   ca-certificates — CA bundle for HTTPS geosite subscription downloads
+# Everything else (musl loader, libc) is provided by the alpine base itself.
+# No debug/network tools, no shell utilities beyond the alpine default.
+RUN apk add --no-cache ca-certificates libgcc
+
+COPY --from=builder /build/src/smartdns /usr/sbin/smartdns
+COPY --from=builder /build/plugin/smartdns-ui/target/smartdns_ui.so /usr/lib/smartdns/smartdns_ui.so
+
+# Default configuration: examples/conf/smartdns.conf as the main config,
+# remaining files under conf/ (loaded via `conf-file conf/*.conf`)
+COPY --from=builder /build/examples/conf/smartdns.conf /etc/smartdns/smartdns.conf
+COPY --from=builder /build/examples/conf/ /etc/smartdns/conf/
+
+# WebUI static files (Next.js static export of smartdns-webui).
+# Staged at www-out/ in the build context (git-ignored); rebuild with
+# `npm run build` in the smartdns-webui repo, then rsync out/ -> www-out/
+COPY www-out/ /smartdns/www/
+
+# Persistent data directories:
+#   /smartdns/data — geosite subscription cache (-data-dir of geosite-updater)
+#   /smartdns/db   — plugin database (data-dir)
+#   /smartdns/www  — WebUI static files (smartdns-ui.www-root, mount to override)
+# (chmod of binaries already done in the builder stage to avoid duplicating
+# them into an extra image layer here)
+RUN mkdir -p /smartdns/data /smartdns/db /smartdns/www
+
+VOLUME ["/smartdns/data", "/smartdns/db", "/smartdns/www"]
+
+EXPOSE 53/udp 53/tcp 6080/tcp
+
+WORKDIR /smartdns
+
+ENTRYPOINT ["/usr/sbin/smartdns", "-f", "-c", "/etc/smartdns/smartdns.conf"]

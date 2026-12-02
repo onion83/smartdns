@@ -1,15 +1,30 @@
-# Pre-built builder base for linux/arm64 (aarch64, musl) static compilation.
+# Pre-built builder base for smartdns compilation (musl static toolchain).
+# Works for BOTH linux/amd64 and linux/arm64 — selected via TARGETARCH.
+#
 # Contains: C toolchain, Rust (rustup + musl-target + bindgen), static OpenSSL, static libcurl.
 #
-# Build ONCE (takes ~5 min):
-#   docker buildx build -f Dockerfile.builder-base-arm64 --platform linux/arm64 \
-#     -t smartdns-builder-arm64-base .
+# Architecture selection (TARGETARCH):
+#   - buildx: set automatically, just pass --platform linux/amd64 or linux/arm64
+#   - legacy builder (DOCKER_BUILDKIT=0): TARGETARCH is NOT set automatically,
+#     REQUIRED: --build-arg TARGETARCH=amd64 (or arm64)
+#
+# Build ONCE per architecture (takes ~5 min):
+#   amd64: docker buildx build -f Dockerfile.builder-base --platform linux/amd64 \
+#            -t smartdns-builder-amd64-base .
+#   arm64: docker buildx build -f Dockerfile.builder-base --platform linux/arm64 \
+#            -t smartdns-builder-arm64-base .
 #
 # To build with different versions:
 #   docker buildx build --build-arg OPENSSL_VERSION=4.0.0 --build-arg CURL_VERSION=8.19.0 \
-#     -f Dockerfile.builder-base-arm64 --platform linux/arm64 -t smartdns-builder-arm64-base .
+#     -f Dockerfile.builder-base --platform linux/amd64 -t smartdns-builder-amd64-base .
 
-FROM --platform=linux/arm64 alpine:3.24 AS base
+# TARGETARCH has no default: buildx sets it from --platform; the legacy builder
+# (DOCKER_BUILDKIT=0) MUST pass --build-arg TARGETARCH=amd64 or arm64.
+ARG TARGETARCH
+FROM alpine:3.24 AS base
+
+# Re-declared (without value) to inherit the global TARGETARCH in this stage
+ARG TARGETARCH
 
 # Version arguments (override with --build-arg)
 ARG OPENSSL_VERSION=4.1.0
@@ -37,9 +52,12 @@ RUN apk add --no-cache \
     wget && \
     wget -qO- https://sh.rustup.rs | sh -s -- -y --default-toolchain stable && \
     . /root/.cargo/env && \
-    rustup target add aarch64-unknown-linux-musl && \
+    case "${TARGETARCH}" in \
+        arm64) rustup target add aarch64-unknown-linux-musl ;; \
+        *)     rustup target add x86_64-unknown-linux-musl ;; \
+    esac && \
     cargo install bindgen-cli 2>&1 | tail -3 && \
-    echo "=== Base ready ===" && rustc --version && cargo version
+    echo "=== Base ready (${TARGETARCH}) ===" && rustc --version && cargo version
 
 # --- OpenSSL (installed to /opt/openssl, both static and shared) ---
 COPY third_party/build_openssl.sh /tmp/build_openssl.sh
@@ -81,7 +99,7 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 WORKDIR /build
 
 # Verify all pre-built deps exist
-RUN echo "=== Builder base verification ===" && \
+RUN echo "=== Builder base verification (${TARGETARCH}) ===" && \
     echo "OpenSSL:" && ls -lh /opt/openssl/lib/libcrypto.a /opt/openssl/lib/libssl.a && \
     echo "libcurl:" && ls -lh /opt/curl/lib/libcurl.a && \
     echo "Rust:" && rustc --version && cargo version && bindgen --version && \

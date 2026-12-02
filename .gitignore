@@ -24,3 +24,6 @@ build-static.sh
 *.ipk
 *.apk
 *.deb
+
+# WebUI static export staged for Docker release build
+/www-out/

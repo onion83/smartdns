@@ -1,16 +1,28 @@
-# Fully dynamic-linked smartdns for linux/amd64 (x86_64, musl).
+# Fully dynamic-linked smartdns (musl) — works for BOTH linux/amd64 and linux/arm64.
 # All dependencies linked dynamically: libssl, libcrypto, libcurl, musl libc.
 # UI plugin (smartdns_ui.so) loads via dlopen() — works out of the box.
 #
-# Prerequisite: Build the base builder image ONCE:
-#   docker buildx build -f Dockerfile.builder-base-amd64 --platform linux/amd64 \
-#     --load -t smartdns-builder-amd64-base .
+# Architecture selection (TARGETARCH):
+#   - buildx: set automatically, just pass --platform linux/amd64 or linux/arm64
+#   - legacy builder (DOCKER_BUILDKIT=0): TARGETARCH is NOT set automatically,
+#     REQUIRED: --build-arg TARGETARCH=amd64 (or arm64)
+#
+# Prerequisite: Build the base builder image ONCE per architecture:
+#   amd64: docker buildx build -f Dockerfile.builder-base --platform linux/amd64 \
+#            -t smartdns-builder-amd64-base .
+#   arm64: docker buildx build -f Dockerfile.builder-base --platform linux/arm64 \
+#            -t smartdns-builder-arm64-base .
 #
 # Then build (~2 min):
-#   docker buildx build -f Dockerfile.dynamic-amd64 --platform linux/amd64 \
-#     --load -t smartdns-dynamic-amd64 .
+#   amd64: docker buildx build -f Dockerfile.builder --platform linux/amd64 \
+#            -t smartdns-dynamic-amd64 .
+#   arm64: docker buildx build -f Dockerfile.builder --platform linux/arm64 \
+#            -t smartdns-dynamic-arm64 .
 
-FROM smartdns-builder-amd64-base AS builder
+ARG TARGETARCH
+FROM smartdns-builder-${TARGETARCH}-base AS builder
+
+ARG TARGETARCH
 
 # Source code
 COPY Makefile /build/Makefile
@@ -24,7 +36,7 @@ COPY etc/ /build/etc/
 # NO static/hybrid flags → dynamic linking with -lssl -lcrypto -lcurl
 # RPATH is auto-added by src/Makefile for runtime .so discovery
 RUN cd /build && \
-    echo "=== Building smartdns (dynamic amd64) ===" && \
+    echo "=== Building smartdns (dynamic ${TARGETARCH}) ===" && \
     make clean && make WITH_UI=1 OPTIMIZE_SIZE=1 -j$(nproc) 2>&1 && \
     echo "=== Done ==="
 
