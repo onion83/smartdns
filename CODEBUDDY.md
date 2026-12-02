@@ -64,9 +64,8 @@ rm -rf plugin/smartdns-ui/target
 docker stop $(docker ps -q --filter ancestor=smartdns-dynamic-arm64) 2>/dev/null
 
 docker run --rm -d --name smartdns-arm64-test \
-    -v /Users/onion/C/smartdns/smartdns-geosite-ui.conf:/etc/smartdns/smartdns.conf \
-    -v /Users/onion/C/smartdns/sub-conf-a.conf:/etc/smartdns/sub-conf-a.conf \
-    -v /Users/onion/C/smartdns/sub-conf-b.conf:/etc/smartdns/sub-conf-b.conf \
+    -v /Users/onion/C/smartdns/examples/conf/smartdns.conf:/etc/smartdns/smartdns.conf \
+    -v /Users/onion/C/smartdns/examples/conf:/etc/smartdns/conf \
     -v /Users/onion/C/smartdns/data:/smartdns/data \
     -v /tmp/smartdns-lib:/var/lib/smartdns \
     -p 53:53/udp -p 53:53 -p 6080:6080 \

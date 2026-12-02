@@ -122,7 +122,7 @@ SmartDNS also provides packaging scripts (`package/build-pkg.sh`) for LuCI, Debi
 
 For full configuration documentation, see the upstream site: [https://pymumu.github.io/smartdns](https://pymumu.github.io/smartdns)
 
-## Acknowledgements
+## Acknowledgements and Donations
 
 This project is based on upstream [pymumu/smartdns](https://github.com/pymumu/smartdns). Thanks to the original author [@nickpeng](https://github.com/pymumu) and all upstream contributors.
 
