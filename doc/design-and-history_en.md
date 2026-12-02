@@ -38,9 +38,10 @@ with four goals:
 3. **WebUI management**: reuse the smartdns-ui Rust plugin and expose geosite data
    source lists, file metadata, single-file download, forced download, sub-config
    editing, etc. over FFI, with a visual frontend;
-4. **Reproducible builds**: rework the Docker build pipeline (amd64/arm64) with
-   builder / dynamic / dev image variants, and solve static compilation of the Rust
-   plugin (musl + OpenSSL/libcurl).
+4. **Reproducible builds**: rework the Docker build pipeline (amd64/arm64 unified via
+   `TARGETARCH`) with builder-base (build environment) / builder (dynamic runtime) /
+   release (static, with sample configs and WebUI baked in) image variants, and solve
+   static compilation of the Rust plugin (musl + OpenSSL/libcurl).
 
 ### 1.3 Architecture Layers
 
@@ -228,4 +229,5 @@ Pitfalls encountered during development, grouped by topic.
 **Local compilation on macOS is not viable**
 
 - Conclusion: FFI and linking depend on the Linux toolchain; always build via Docker
-  (builder → dynamic, two stages); macOS locally is used for frontend development only.
+  (builder-base → builder/release, two stages); macOS locally is used for frontend
+  development only.

@@ -87,10 +87,13 @@ This fork fixes several crashes and race conditions present upstream:
 
 ### 5. Multi-Arch Docker Builds
 
-- `amd64` / `arm64` runtime and builder images
-- `smartdns-dev` development/debug image (gdb, strace, vim included)
-- Custom dependencies via `LOCAL_DEPS_PREFIX` (e.g. `/opt`)
-- Static OpenSSL / Curl linking; static release support for the plugin
+Three Dockerfiles, each supporting both `amd64` / `arm64` (buildx selects the architecture automatically via `--platform`; the legacy builder requires an explicit `--build-arg TARGETARCH`):
+
+| Dockerfile | Purpose | Notes |
+| --- | --- | --- |
+| `Dockerfile.builder-base` | Prebuilt build environment | musl toolchain, Rust + bindgen, static OpenSSL / libcurl (/opt); built once per architecture |
+| `Dockerfile.builder` | Development/runtime image | dynamically linked binary + UI plugin, mount-friendly for debugging |
+| `Dockerfile.release` | Release image | fully static, ships `examples/conf` sample configs and the WebUI static files, ~33MB per architecture |
 
 ---
 
@@ -128,11 +131,28 @@ make
 **Docker build** (recommended, multi-arch):
 
 ```shell
-# amd64
-docker build -t smartdns:amd64 .
+# 1) Build environment image (once per architecture, ~5 min)
+docker buildx build -f Dockerfile.builder-base --platform linux/amd64 -t smartdns-builder-amd64-base .
+docker buildx build -f Dockerfile.builder-base --platform linux/arm64 -t smartdns-builder-arm64-base .
 
-# arm64
-docker build -f Dockerfile.arm64 -t smartdns:arm64 .
+# 2) Runtime image (~2 min)
+docker buildx build -f Dockerfile.builder --platform linux/amd64 -t smartdns-dynamic-amd64 .
+docker buildx build -f Dockerfile.builder --platform linux/arm64 -t smartdns-dynamic-arm64 .
+
+# 3) Release image (fully static, with sample configs and WebUI baked in)
+docker buildx build -f Dockerfile.release --platform linux/amd64 -t smartdns-release-amd64 .
+
+# The legacy builder (DOCKER_BUILDKIT=0) does not set TARGETARCH automatically:
+# docker build -f Dockerfile.release --build-arg TARGETARCH=amd64 --platform linux/amd64 -t smartdns-release-amd64 .
+```
+
+The release image works out of the box (sample configs, WebUI, data directories ready):
+
+```shell
+docker run -d --name smartdns -p 53:53/udp -p 53:53 -p 6080:6080 \
+  -v smartdns-data:/smartdns/data -v smartdns-db:/smartdns/db \
+  -v smartdns-www:/smartdns/www \
+  smartdns-release-amd64
 ```
 
 SmartDNS also provides packaging scripts (`package/build-pkg.sh`) for LuCI, Debian, OpenWrt, and Optware packages.

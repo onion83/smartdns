@@ -33,20 +33,31 @@ orb start
 **Docker (默认使用 arm64 原生镜像，macOS Apple Silicon 无需模拟):**
 ```bash
 # Build base image ONCE (~5 min):
-docker buildx build -f Dockerfile.builder-base-arm64 --platform linux/arm64 \
-  --load -t smartdns-builder-arm64-base .
+docker buildx build -f Dockerfile.builder-base --platform linux/arm64 \
+  -t smartdns-builder-arm64-base .
 
 # Build dynamic image (~2 min):
-docker buildx build -f Dockerfile.dynamic-arm64 --platform linux/arm64 \
-  --load -t smartdns-dynamic-arm64 .
-```
-Base image contains: musl toolchain, Rust + bindgen, static OpenSSL/libcurl.
-Dynamic image: fully dynamic linking, plugin loads via dlopen(), runtime image includes gdb + strace.
+docker buildx build -f Dockerfile.builder --platform linux/arm64 \
+  -t smartdns-dynamic-arm64 .
 
-**注意**: 每次 Docker 构建前建议删除 Rust 插件 target 目录避免缓存问题：
+# Build release image (static, with examples/conf + WebUI baked in):
+docker buildx build -f Dockerfile.release --platform linux/arm64 \
+  -t smartdns-release-arm64 .
+```
+三份 Dockerfile 均双架构（amd64/arm64）：
+- `Dockerfile.builder-base`：musl 工具链、Rust + bindgen、静态 OpenSSL/libcurl（/opt），每架构一次
+- `Dockerfile.builder`：动态链接二进制 + UI 插件，运行层仅 ca-certificates/binutils/bind-tools
+- `Dockerfile.release`：全静态发布镜像（~33MB），内嵌 `examples/conf` 示例配置（/etc/smartdns）与 WebUI 静态文件（/smartdns/www），运行层仅 ca-certificates + libgcc
+
+**注意**:
+- 每次 Docker 构建前建议删除 Rust 插件 target 目录避免缓存问题（`Dockerfile.release` 已内置此步骤）：
 ```bash
 rm -rf plugin/smartdns-ui/target
 ```
+- legacy builder（`DOCKER_BUILDKIT=0`）不会自动设置 TARGETARCH，必须显式传：
+  `--build-arg TARGETARCH=amd64`（或 arm64）；buildx 按 `--platform` 自动注入
+- release 镜像的 www 来自构建上下文的 `www-out/`（已 gitignore）：在 smartdns-webui 仓库
+  `npm run build` 后 `rsync -a out/ /Users/onion/C/smartdns/www-out/` 再构建
 
 **Docker Run:**
 ```bash
@@ -64,8 +75,8 @@ docker run --rm -d --name smartdns-arm64-test \
 
 **x86_64 镜像**（仅在需要 x86 环境时使用）:
 ```bash
-# Base: docker buildx build -f Dockerfile.builder-base --platform linux/amd64 --load -t smartdns-builder-x86_64-base .
-# Build: DOCKER_BUILDKIT=0 docker build -f Dockerfile.dynamic-x86_64 --platform linux/amd64 -t smartdns-dynamic-x86_64 .
+# Base: docker buildx build -f Dockerfile.builder-base --platform linux/amd64 -t smartdns-builder-amd64-base .
+# Build: DOCKER_BUILDKIT=0 docker build -f Dockerfile.builder --build-arg TARGETARCH=amd64 --platform linux/amd64 -t smartdns-dynamic-amd64 .
 ```
 
 ## Architecture Overview

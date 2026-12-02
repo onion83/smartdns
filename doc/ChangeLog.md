@@ -2,6 +2,57 @@
 
 > SmartDNS Pro Max（`feature/geosite` 分支）变更记录。按日期倒序排列。
 
+## 2026-12-03：Docker 构建体系整合 + 发布镜像
+
+### Dockerfile 双架构合一
+
+6 个按架构拆分的 Dockerfile（builder-base/dynamic × amd64/arm64，外加 release-amd64）
+合并为 3 个双架构文件，差异点（Rust musl target）用 `TARGETARCH` + `case` 处理：
+
+| 新文件 | 取代 | 用途 |
+| --- | --- | --- |
+| `Dockerfile.builder-base` | `builder-base-{amd64,arm64}` | 预置编译环境（每架构一次） |
+| `Dockerfile.builder` | `dynamic-{amd,arm}64` | 动态链接开发/运行镜像 |
+| `Dockerfile.release` | `release-amd64` | 全静态发布镜像 |
+
+- **TARGETARCH 踩坑**：`ARG TARGETARCH=amd64` 带默认值时，buildx 的自动架构注入会失效
+  （arm64 构建会去解析 amd64 base 镜像）。修正为不带默认值声明：buildx 按 `--platform`
+  自动注入；legacy builder（`DOCKER_BUILDKIT=0`）不会自动设置，必须显式传
+  `--build-arg TARGETARCH=amd64|arm64`。全局 ARG 需在 stage 内不带值重新声明才能在
+  RUN 中使用。
+
+### 发布镜像（`Dockerfile.release`）
+
+- 全静态编译（`STATIC_DEPS=1 WITH_UI=1 OPTIMIZE_SIZE=1`），单架构 **32.7MB**
+- 内置 `examples/conf` 示例配置：主配置装到 `/etc/smartdns/smartdns.conf`，其余装到
+  `/etc/smartdns/conf/`（`conf-file conf/*.conf` 基于主配置目录解析）
+- 内置 WebUI 静态文件：smartdns-webui `npm run build` 的 `out/` 同步到构建上下文
+  `www-out/`（已 gitignore），COPY 到 `/smartdns/www`
+- 数据目录 `/smartdns/{data,db,www}` 声明为 VOLUME；EXPOSE 53/udp 53/tcp 6080/tcp；
+  ENTRYPOINT `-f -c /etc/smartdns/smartdns.conf`
+- 运行层最小化：仅 `ca-certificates`（geosite HTTPS 订阅下载需要 CA 库）+ `libgcc`
+  （二进制与插件的 DT_NEEDED）；去掉 `bind-tools`；chmod 移到 builder 阶段避免
+  二进制重复进层（55.3MB → 32.7MB）
+- 容器实测：WebUI 200、`/api/server/version` 正常、DNS 解析正常、广告域名 NXDOMAIN、
+  11 个 geosite 订阅文件首启动全部下载成功
+
+### examples/conf 示例配置
+
+- 新增 `examples/conf/{smartdns.conf,dns-upstream.conf,geosite.conf}`：geosite 分流
+  完整示例（11 个订阅源 + geosite-set 分组 + domain-rules），路径适配容器
+  （`/smartdns/data`、`/smartdns/db`、`/smartdns/www`）
+- CI `build-packages.yml` 两个平台的 UI 包 staging 加入 `examples/conf`（安装为包内
+  `smartdns/conf/`）；plain 包不含（配置引用 UI 插件，无插件环境会启动报错）
+
+### 其他
+
+- `ReadMe.md` / `ReadMe_en.md` / `CODEBUDDY.md` / `doc/design-and-history{,_en}.md`
+  构建章节同步更新（移除 `Dockerfile.arm64`、`smartdns-dev` 等过时引用）
+- **CI 自动发布 GHCR**：`build-packages.yml` 新增 `docker-image`（amd64/arm64 各在
+  原生 runner 上构建 base + release 镜像并推送）与 `docker-publish`（合并 multi-arch
+  manifest）两个 job，发布 `ghcr.io/onion83/smartdns:{<YYMMDD>,latest}`，凭证用自带
+  `GITHUB_TOKEN`（`packages: write`），`publish_ghcr` 输入可跳过发布
+
 ## 2026-12-02：geosite 热重载时效修复 + WebUI 保存即生效
 
 ### 修复
@@ -44,7 +95,7 @@
 
 **涉及文件**：`src/dns_conf/geosite.c`、`src/dns_conf/geosite.h`、
 `plugin/smartdns-ui/{build.rs,src/smartdns.rs,src/http_server_api.rs}`、
-`Dockerfile.builder-base-{amd64,arm64}`。
+`Dockerfile.builder-base`（通过 `TARGETARCH` 选择 amd64/arm64）。
 
 ## 2026-11-26：域名规则检查器全面升级
 

@@ -8,7 +8,8 @@
 #
 # Layout inside every tarball (top folder "smartdns/"):
 #   plain: smartdns/smartdns
-#   ui:    smartdns/smartdns, smartdns/smartdns_ui.so, smartdns/www/
+#   ui:    smartdns/smartdns, smartdns/smartdns_ui.so, smartdns/www/,
+#          smartdns/conf/  (example configs from examples/conf)
 #
 # The www frontend is platform-independent, so it is built ONCE in the
 # "www" job from the separate onion83/smartdns-webui project (Next.js
@@ -38,23 +39,52 @@
 # picks the features up and their archives exist at link time.
 # glibc jobs run natively on GitHub runners (x86_64 and ARM64); the
 # x86_64-musl job runs inside Alpine as a job container, mirroring
-# Dockerfile.builder-base-amd64. The arm64-musl job cannot (GitHub
+# Dockerfile.builder-base. The arm64-musl job cannot (GitHub
 # does not support JavaScript actions in Alpine containers on Arm64),
 # so it drives Alpine through docker from the host instead.
+#
+# The "docker-image" jobs (amd64 on ubuntu-24.04, arm64 on
+# ubuntu-24.04-arm — both native, no emulation) additionally build the
+# static release image (Dockerfile.release: examples/conf + www baked
+# in) and push it to GHCR. The "docker-publish" job then merges the
+# two per-arch images into one multi-arch manifest:
+#
+#   ghcr.io/<owner>/smartdns:<YYMMDD>   (Asia/Shanghai date)
+#   ghcr.io/<owner>/smartdns:latest
+#
+# The per-arch intermediate tags <YYMMDD>-amd64 / <YYMMDD>-arm64 stay
+# in the package for traceability. Publishing can be skipped with the
+# "publish_ghcr" input (default: on). No extra secrets are required —
+# the jobs authenticate with the workflow's own GITHUB_TOKEN.
 
 name: Build SmartDNS Pro Max
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_ghcr:
+        description: "Publish release image to ghcr.io (multi-arch)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   www:
     name: www (smartdns-webui, built once)
+    outputs:
+      # Docker tag date (Asia/Shanghai), computed once so that every
+      # docker job and the manifest merge use the same tag even if the
+      # run crosses midnight.
+      date: ${{ steps.docker-date.outputs.date }}
     runs-on: ubuntu-24.04
     steps:
+      - name: Compute docker date tag
+        id: docker-date
+        run: echo "date=$(TZ=Asia/Shanghai date +%y%m%d)" >> "$GITHUB_OUTPUT"
+
       - name: Checkout smartdns-webui
         uses: actions/checkout@v5
         with:
@@ -306,6 +336,7 @@ jobs:
           cp src/smartdns plugin/smartdns-ui/target/smartdns_ui.so stage-ui/smartdns/
           cp -r www-out/. stage-ui/smartdns/www/
           test -f stage-ui/smartdns/www/index.html
+          cp -r examples/conf stage-ui/smartdns/conf
           (cd stage-ui && tar -cf - smartdns | gzip -9 > "../${PKG_UI}")
           echo "== ${PKG_PLAIN} =="
           tar -tzf "${PKG_PLAIN}"
@@ -429,6 +460,7 @@ jobs:
           cp src/smartdns plugin/smartdns-ui/target/smartdns_ui.so stage-ui/smartdns/
           cp -r www-out/. stage-ui/smartdns/www/
           test -f stage-ui/smartdns/www/index.html
+          cp -r examples/conf stage-ui/smartdns/conf
           (cd stage-ui && tar -cf - smartdns | gzip -9 > "../${PKG_UI}")
           tar -tzf "${PKG_PLAIN}"
           tar -tzf "${PKG_UI}" > ui-list.txt
@@ -507,3 +539,125 @@ jobs:
           # (same-day re-run): every job computes identical notes,
           # so concurrent identical edits are harmless.
           gh release edit "${TAG}" --notes-file release-notes.md || true
+
+  # Build the static release image natively on each architecture and
+  # push a per-arch tag to GHCR (merged into a multi-arch manifest by
+  # the docker-publish job below). www (examples/conf) and www-out
+  # come from checkout + the www job's artifact.
+  docker-image:
+    name: docker-${{ matrix.arch }}
+    needs: www
+    if: ${{ inputs.publish_ghcr != false }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Download www (built once in the www job)
+        uses: actions/download-artifact@v7
+        with:
+          name: www
+          path: www-out
+
+      - name: Lowercase image name
+        id: image
+        run: |
+          # GHCR requires lowercase image paths; repository_owner is
+          # usually already lowercase, but normalize defensively.
+          IMAGE="ghcr.io/$(echo '${{ github.repository_owner }}' | tr 'A-Z' 'a-z')/smartdns"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Build base builder image (native arch, ~5 min)
+        run: |
+          docker buildx build -f Dockerfile.builder-base \
+            --platform linux/${{ matrix.arch }} \
+            -t smartdns-builder-${{ matrix.arch }}-base --load .
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build and push release image (native arch, ~2 min)
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DATE: ${{ needs.www.outputs.date }}
+        run: |
+          test -f www-out/index.html
+          docker buildx build -f Dockerfile.release \
+            --platform linux/${{ matrix.arch }} \
+            -t "${IMAGE}:${DATE}-${{ matrix.arch }}" \
+            --push .
+          echo "== pushed ${IMAGE}:${DATE}-${{ matrix.arch }} =="
+
+      - name: Smoke test (run container, check API)
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DATE: ${{ needs.www.outputs.date }}
+        run: |
+          # Pull the just-pushed image and verify the API answers;
+          # DNS/network checks inside the container need no extra
+          # tools beyond what the image ships.
+          docker run --rm -d --name smoke \
+            -p 16080:6080 "${IMAGE}:${DATE}-${{ matrix.arch }}"
+          ok=0
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:6080/api/server/version | grep -q smartdns; then
+              ok=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "${ok}" != "1" ]; then
+            echo "API check failed" >&2
+            docker logs smoke 2>&1 | tail -40 || true
+            docker rm -f smoke || true
+            exit 1
+          fi
+          echo "API OK: $(curl -fsS http://127.0.0.1:6080/api/server/version)"
+          docker rm -f smoke
+
+  # Merge the two per-arch images into a single multi-arch manifest so
+  # `docker pull` picks the right architecture automatically.
+  docker-publish:
+    name: docker manifest (multi-arch)
+    needs: [docker-image, www]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Lowercase image name
+        id: image
+        run: |
+          IMAGE="ghcr.io/$(echo '${{ github.repository_owner }}' | tr 'A-Z' 'a-z')/smartdns"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Merge multi-arch manifest (<date> + latest)
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DATE: ${{ needs.www.outputs.date }}
+        run: |
+          docker buildx imagetools create \
+            -t "${IMAGE}:${DATE}" \
+            -t "${IMAGE}:latest" \
+            "${IMAGE}:${DATE}-amd64" \
+            "${IMAGE}:${DATE}-arm64"
+          echo "== ${IMAGE}:${DATE} / ${IMAGE}:latest =="
+          docker buildx imagetools inspect "${IMAGE}:${DATE}"

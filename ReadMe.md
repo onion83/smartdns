@@ -87,10 +87,13 @@ geosite-dat site-ctc site-ctc.list
 
 ### 5. Docker 多架构构建
 
-- `amd64` / `arm64` 双架构运行镜像与构建镜像
-- `smartdns-dev` 开发调试镜像（内置 gdb、strace、vim）
-- 支持通过 `LOCAL_DEPS_PREFIX`（如 `/opt`）注入自定义依赖
-- OpenSSL / Curl 静态链接构建，插件静态 release 支持
+三份 Dockerfile 均同时支持 `amd64` / `arm64`（`buildx` 按 `--platform` 自动选择架构；legacy builder 需显式传 `--build-arg TARGETARCH`）：
+
+| Dockerfile | 用途 | 说明 |
+| --- | --- | --- |
+| `Dockerfile.builder-base` | 预置编译环境 | musl 工具链、Rust + bindgen、静态 OpenSSL / libcurl（/opt），每架构构建一次 |
+| `Dockerfile.builder` | 开发/运行镜像 | 动态链接二进制 + UI 插件，可挂载调试 |
+| `Dockerfile.release` | 发布镜像 | 全静态链接，内嵌 `examples/conf` 示例配置与 WebUI 静态文件，单架构仅约 33MB |
 
 ---
 
@@ -128,11 +131,28 @@ make
 **Docker 构建**（推荐，多架构）：
 
 ```shell
-# amd64
-docker build -t smartdns:amd64 .
+# 1) 编译环境镜像（每架构构建一次，约 5 分钟）
+docker buildx build -f Dockerfile.builder-base --platform linux/amd64 -t smartdns-builder-amd64-base .
+docker buildx build -f Dockerfile.builder-base --platform linux/arm64 -t smartdns-builder-arm64-base .
 
-# arm64
-docker build -f Dockerfile.arm64 -t smartdns:arm64 .
+# 2) 运行镜像（约 2 分钟）
+docker buildx build -f Dockerfile.builder --platform linux/amd64 -t smartdns-dynamic-amd64 .
+docker buildx build -f Dockerfile.builder --platform linux/arm64 -t smartdns-dynamic-arm64 .
+
+# 3) 发布镜像（全静态，内嵌示例配置与 WebUI）
+docker buildx build -f Dockerfile.release --platform linux/amd64 -t smartdns-release-amd64 .
+
+# legacy builder（DOCKER_BUILDKIT=0）不会自动设置 TARGETARCH，必须显式传：
+# docker build -f Dockerfile.release --build-arg TARGETARCH=amd64 --platform linux/amd64 -t smartdns-release-amd64 .
+```
+
+发布镜像开箱即用（示例配置、WebUI、数据目录均已就绪）：
+
+```shell
+docker run -d --name smartdns -p 53:53/udp -p 53:53 -p 6080:6080 \
+  -v smartdns-data:/smartdns/data -v smartdns-db:/smartdns/db \
+  -v smartdns-www:/smartdns/www \
+  smartdns-release-amd64
 ```
 
 SmartDNS 同样提供编译脚本（`package/build-pkg.sh`），支持 LuCI、Debian、OpenWrt 和 Optware 安装包。

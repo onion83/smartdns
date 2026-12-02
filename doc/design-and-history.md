@@ -29,8 +29,9 @@
    （规则 ID、动作、cache 状态、服务器组、每台服务器的真实查询结果），JSON 输出便于脚本化；
 3. **WebUI 管理**：复用 smartdns-ui Rust 插件，通过 FFI 暴露 geosite 数据源列表、文件元数据、
    单文件下载、强制下载、子配置编辑等 API，前端可视化编辑；
-4. **可复现构建**：重构 Docker 构建管线（amd64/arm64），提供 builder / dynamic / dev 三类镜像，
-   并解决 Rust 插件静态编译（musl + OpenSSL/libcurl）问题。
+4. **可复现构建**：重构 Docker 构建管线（amd64/arm64，`TARGETARCH` 双架构合一），
+   提供 builder-base（编译环境）/ builder（动态运行）/ release（静态发布，内嵌示例配置
+   与 WebUI）三类镜像，并解决 Rust 插件静态编译（musl + OpenSSL/libcurl）问题。
 
 ### 1.3 架构分层
 
@@ -197,5 +198,5 @@
 
 **macOS 本地编译不可行**
 
-- 结论：FFI 与链接依赖 Linux 工具链，统一走 Docker（builder → dynamic 二阶段），
+- 结论：FFI 与链接依赖 Linux 工具链，统一走 Docker（builder-base → builder/release 二阶段），
   本地 macOS 仅用于前端开发。
