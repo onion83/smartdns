@@ -128,6 +128,7 @@ static int _dns_server_ip_rule_check(struct dns_request *request, struct dns_ip_
 								   "ignore-ip rule not applied for this domain");
 					goto rule_not_found;
 				}
+				rule_trace_add(request, "action", "ignore-ip", 0, "answer ip ignored by ip rule");
 				goto skip;
 			}
 		}
