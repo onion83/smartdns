@@ -122,3 +122,21 @@ Inspect 的处理：trace 输出不引入 flag 概念，一切行为皆 action�
 规则署名，已从 actions 列表移除（每条事件的 `rule=` 字段照旧）；并已
 改名为 `--rule-name`，避免与 domain-set / ip-set / geosite /
 proxy-server 四条指令的 `--name`（命名集合、数据源、代理）同名异义。
+
+## 附记：插桩补全与 DAG 终端渲染（2026-12-04 深夜）
+
+插桩补全（提交 fd24778a）：
+
+- **上游 fan-out**：`dns_server_resolve_callback` 每个上游应答记一条 `[query] server` 事件（地址:端口 + rcode），查询出错记 error——组内并发第一次在 trace 里可见；
+- **`--dualstack-ip-selection`**：规则启用时记事件；显式写 no 关闭时也记（走 is_flag_set 路径——只记"启用"会漏掉一半语义）；
+- **`--no-ignore-ip`**：覆盖 ignore-ip 规则时记事件（对照实验：同配置下带此 flag 的域名保住应答 IP、不带的被忽略）；
+- **`cname-ignore`**：cname.c 两处 CNAME_IGN 早退点都记；
+- **`ipset-ignore` / `nftset-ignore`**：post 上下文里 `-` 抑制入集时记 `[post]` 事件。
+
+有意不插桩的（附理由）：规则收集阶段的过滤（其效果已在 match 的 actions 清单里点名，且收集发生在 match 事件之前，插了会打乱叙事顺序）；`DOMAIN_FLAG_SMARTDNS_DOMAIN`（内部标记，不是用户动作）；cache 事件一期已有，但只在常驻进程里可达（CLI 单次进程缓存必空），属"已插桩、待 WebUI 场景验证"。
+
+呈现定版为 DAG（用户否决线性调用链：链会把 ipset 这类副作用画成主链一环，语义错误）。CLI 与 WebUI 共用一份图模型（提交 ad7deda8 的 DOT 派生规则扩展为节点/边模型）：主路径游标顺序推进；post 动作是旁支不推进游标；上游应答是分叉、汇入 answer；cname 分叉出子请求新根；由某个上游应答引发的处理（如 --no-ignore-ip）挂在该应答下面，不占主路径。
+
+CLI 终端渲染（字符串画图）：自上而下的分层盒子图，Unicode 线框。主路径居 lane 0 并按车道轴线居中对齐（保证竖线精确落在盒子中心）；分支节点在 lane 1 逐个堆叠、经肘形连接从父节点引出、上游应答再汇入 answer；盒子遮挡其后经过的线。实测样本：set（旁支+汇入）、alias（cname 链）、tcprouted 双上游 fan-out、noign 的二层旁支（--no-ignore-ip 挂在 server 应答下）、soa 终止链、flags 多动作主路径，全部渲染正确。
+
+另记：ASan 复查发现 `_new_dns_rule_ext` 272 字节泄漏（dns_conf/domain_rule.c:508），是配置解析在 CLI 单次进程退出时未释放，与本次改动无关（改动前配置同样复现），不在本次处理范围。
