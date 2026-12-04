@@ -342,7 +342,7 @@ struct dns_server_query_result {
 #define RULE_TRACE_MAX_EVENTS 48
 
 struct rule_trace_event_info {
-	char stage[24];        /* pipeline stage: match/route/flags/query/response/post/done */
+	char stage[24];        /* pipeline stage: match/route/action/query/answer/response/post/done */
 	char action[32];       /* action kind: address/soa/ignore/cname/nameserver/ipset/... */
 	char rule_name[DOMAIN_RULE_NAME_MAX_LEN]; /* rule that produced this action, "" if n/a */
 	char matched[DNS_MAX_CNAME_LEN];          /* domain the action fired for */

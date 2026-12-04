@@ -1254,6 +1254,82 @@ static int _smartdns_check_domain_rule(const char *domain, int clear_cache, int 
 	return 0;
 }
 
+/* Extract a "key=value" style token from an event detail string. */
+static void _trace_token(const char *detail, const char *key, char *out, size_t out_len)
+{
+	const char *pos = strstr(detail, key);
+	size_t len = 0;
+
+	out[0] = '\0';
+	if (pos == NULL) {
+		return;
+	}
+	pos += strlen(key);
+	while (pos[len] != '\0' && pos[len] != ' ' && pos[len] != ',' && len + 1 < out_len) {
+		out[len] = pos[len];
+		len++;
+	}
+	out[len] = '\0';
+}
+
+/* Render the trace as a directed graph (Graphviz DOT). The event list is
+ * linear, but execution is not: subrequests (cname/dns64) fork a new
+ * segment, and post actions (ipset/nftset) are side effects hanging off
+ * the result, not steps on the main path. The derivation keeps a
+ * main-path cursor: post events branch off it without advancing it. */
+static void _smartdns_print_trace_graph(const struct domain_rule_resolve_chain *chain)
+{
+	int last_main = 0;
+	int node = 0;
+	int i = 0;
+
+	printf("  graph (dot):\n");
+	printf("  digraph trace {\n    rankdir=LR;\n    node [shape=box, style=rounded];\n");
+	printf("    n0 [label=\"%s\"];\n", chain->domain);
+	for (i = 0; i < chain->trace_event_num; i++) {
+		const struct rule_trace_event_info *event = &chain->trace_events[i];
+		char token[128];
+
+		if (strcmp(event->stage, "match") == 0) {
+			/* segment boundary only; the actions are the nodes below */
+			continue;
+		}
+
+		node++;
+		if (strcmp(event->stage, "post") == 0) {
+			printf("    n%d [label=\"%s\\n%s\"];\n", node, event->action, event->detail);
+			printf("    n%d -> n%d [style=dashed, label=\"side effect\"];\n", last_main, node);
+			continue;
+		}
+
+		if (strcmp(event->action, "nameserver") == 0) {
+			_trace_token(event->detail, "group=", token, sizeof(token));
+			printf("    n%d [label=\"nameserver\\n%s\"];\n", node, token);
+		} else if (strcmp(event->action, "cname") == 0) {
+			printf("    n%d [label=\"cname\"];\n", node);
+		} else if (strcmp(event->stage, "done") == 0) {
+			_trace_token(event->detail, "ips=", token, sizeof(token));
+			printf("    n%d [label=\"answer\\n%s\"];\n", node, token[0] != '\0' ? token : "no ip");
+		} else {
+			printf("    n%d [label=\"%s\"];\n", node, event->action);
+		}
+		printf("    n%d -> n%d;\n", last_main, node);
+		last_main = node;
+
+		if (strcmp(event->action, "cname") == 0) {
+			/* the rewrite target is the next segment's root */
+			_trace_token(event->detail, "rewrite to ", token, sizeof(token));
+			if (token[0] != '\0') {
+				node++;
+				printf("    n%d [label=\"%s\"];\n", node, token);
+				printf("    n%d -> n%d [label=\"subrequest\"];\n", last_main, node);
+				last_main = node;
+			}
+		}
+	}
+	printf("  }\n");
+}
+
 static void *_smartdns_trace_server_thread(void *arg)
 {
 	(void)arg;
@@ -1302,6 +1378,7 @@ static int _smartdns_trace_domain_rule(const char *domain, int qtype)
 	}
 	printf("-------------------------\n  final: rcode=%d ips=%s from=%s ping=%ums\n", chain.final_rcode,
 		   chain.final_ips[0] != '\0' ? chain.final_ips : "-", chain.final_from, chain.final_ping_ms);
+	_smartdns_print_trace_graph(&chain);
 	fflush(stdout);
 	return 0;
 }
