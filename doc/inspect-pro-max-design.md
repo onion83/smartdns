@@ -89,3 +89,9 @@ match + 触发事件；HTTPS / SRV / TXT 三个本地记录类型在第一期只
 `_dns_server_process_srv` / `_dns_server_process_txt` 补齐 `[answer]` 事件。
 GROUP 槽位为部分覆盖：它的语义是切换配置组语境，规则收集发生在切换之后，
 汇总里列不出它自己，但其效果（组内规则应答、route 显示目标组）完整可见。
+
+术语统一（2026-12-04 晚定）：18 个规则类型在本文与 trace 输出中统一称
+**action**——它们本质上都是动作而非配置项。代码标识符（`enum domain_rule`）
+与上游共享、不改名；旧检查器的 `enum domain_rule_action`（NONE/ADDRESS/
+NAMESERVER）在行文中称"主动作"，以免与 18 个 action 混淆。trace 的 match
+事件标签已由 `slots:` 改为 `actions:`。

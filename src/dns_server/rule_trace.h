@@ -60,7 +60,7 @@ void rule_trace_add_event(struct rule_trace *trace, const char *stage, const cha
 void rule_trace_add(struct dns_request *request, const char *stage, const char *action, int terminate,
 					const char *fmt, ...) __attribute__((format(printf, 5, 6)));
 
-/* Record the "match" event summarizing which rule slots the domain rule
+/* Record the "match" event summarizing which rule actions the domain rule
  * walk collected for this request. Call once, right after the walk. */
 void rule_trace_match_summary(struct dns_request *request);
 

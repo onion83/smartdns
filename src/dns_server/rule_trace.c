@@ -28,9 +28,9 @@
 
 static atomic_t _rule_trace_next_id = ATOMIC_INIT(0);
 
-/* Short names for enum domain_rule slots, in enum order. Used by the match
+/* Short names for enum domain_rule types (actions), in enum order. Used by the match
  * summary event so a trace shows which rule types a domain carries. */
-static const char *_rule_trace_slot_names[DOMAIN_RULE_MAX] = {
+static const char *_rule_trace_action_names[DOMAIN_RULE_MAX] = {
 	[DOMAIN_RULE_FLAGS] = "flags",
 	[DOMAIN_RULE_ADDRESS_IPV4] = "address-ipv4",
 	[DOMAIN_RULE_ADDRESS_IPV6] = "address-ipv6",
@@ -177,7 +177,7 @@ void rule_trace_match_summary(struct dns_request *request)
 		return;
 	}
 
-	pos = snprintf(detail, sizeof(detail), "slots:");
+	pos = snprintf(detail, sizeof(detail), "actions:");
 	for (i = 0; i < DOMAIN_RULE_MAX; i++) {
 		const char *name = NULL;
 
@@ -185,7 +185,7 @@ void rule_trace_match_summary(struct dns_request *request)
 			continue;
 		}
 
-		name = _rule_trace_slot_names[i];
+		name = _rule_trace_action_names[i];
 		if (name == NULL) {
 			continue;
 		}
