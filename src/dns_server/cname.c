@@ -147,6 +147,7 @@ int _dns_server_process_cname_pre(struct dns_request *request)
 
 	/* get domain rule flag */
 	if (flags & DOMAIN_FLAG_CNAME_IGN) {
+		rule_trace_add(request, "action", "cname-ignore", 0, "cname '-': cname rule skipped");
 		return 0;
 	}
 
@@ -190,6 +191,7 @@ int _dns_server_process_cname(struct dns_request *request)
 	rule_flag = _dns_server_get_dns_rule(request, DOMAIN_RULE_FLAGS);
 	if (rule_flag != NULL) {
 		if (rule_flag->flags & DOMAIN_FLAG_CNAME_IGN) {
+			rule_trace_add(request, "action", "cname-ignore", 0, "cname '-': cname rule skipped");
 			return 0;
 		}
 	}

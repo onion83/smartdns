@@ -151,6 +151,14 @@ static int dns_server_resolve_callback(const char *domain, dns_result_type rtype
 		return -1;
 	}
 
+	if (rtype == DNS_QUERY_RESULT && packet != NULL) {
+		rule_trace_add(request, "query", "server", 0, "%s:%d rcode=%d", dns_client_get_server_ip(server_info),
+					   dns_client_get_server_port(server_info), packet->head.rcode);
+	} else if (rtype == DNS_QUERY_ERR) {
+		rule_trace_add(request, "query", "server", 0, "%s:%d error", dns_client_get_server_ip(server_info),
+					   dns_client_get_server_port(server_info));
+	}
+
 	if (rtype == DNS_QUERY_RESULT) {
 		tlog(TLOG_DEBUG, "query result from server %s:%d, type: %d, domain: %s qtype: %d rcode: %d, id: %d",
 			 dns_client_get_server_ip(server_info), dns_client_get_server_port(server_info),
