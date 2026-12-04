@@ -1179,11 +1179,6 @@ extern "C" {
         query_all_servers: i32,
         qtype: i32,
     ) -> i32;
-    fn dns_server_trace_domain(
-        domain: *const c_char,
-        qtype: i32,
-        chain: *mut DomainRuleResolveChain,
-    ) -> i32;
 }
 
 /// Trace a domain through the running server pipeline (Inspect Pro Max).
@@ -1195,7 +1190,14 @@ pub fn trace_domain_chain(domain: &str, qtype: i32) -> Result<serde_json::Value,
     unsafe {
         let mut chain: DomainRuleResolveChain = std::mem::zeroed();
 
-        let ret = dns_server_trace_domain(domain_cstr.as_ptr(), qtype, &mut chain);
+        /* bindgen already declares dns_server_trace_domain in smartdns_c
+         * (from smartdns.h) against its generated chain struct; the manual
+         * mirror above has an identical layout, so cast the pointer. */
+        let ret = smartdns_c::dns_server_trace_domain(
+            domain_cstr.as_ptr(),
+            qtype,
+            &mut chain as *mut DomainRuleResolveChain as *mut smartdns_c::domain_rule_resolve_chain,
+        );
         if ret != 0 {
             return Err(format!("dns_server_trace_domain failed for '{}'", domain));
         }
