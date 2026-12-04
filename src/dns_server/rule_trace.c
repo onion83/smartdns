@@ -185,6 +185,13 @@ void rule_trace_match_summary(struct dns_request *request)
 			continue;
 		}
 
+		if (i == DOMAIN_RULE_NAME) {
+			/* The rule name is attribution metadata, not an action: it
+			 * produces no behaviour and is already carried by the rule=
+			 * field of every event. */
+			continue;
+		}
+
 		name = _rule_trace_action_names[i];
 		if (name == NULL) {
 			continue;

@@ -513,33 +513,31 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 	unsigned int flags = _dns_server_get_rule_flags(request);
 	int rcode = DNS_RC_NOERROR;
 
+	/* One trace event per flag directive, named after the config directive
+	 * itself, so trace output reads the same language as the config file. */
 	if (flags & DOMAIN_FLAG_NO_SERVE_EXPIRED) {
 		request->no_serve_expired = 1;
+		rule_trace_add(request, "flags", "--no-serve-expired", 0, "expired answers are not served");
 	}
 
 	if (flags & DOMAIN_FLAG_NO_CACHE) {
 		request->no_cache = 1;
+		rule_trace_add(request, "flags", "--no-cache", 0, "cache is bypassed for this request");
 	}
 
 	if (flags & DOMAIN_FLAG_ENABLE_CACHE) {
 		request->no_cache = 0;
+		rule_trace_add(request, "flags", "--enable-cache", 0, "cache is forced on for this request");
 	}
 
 	if (flags & DOMAIN_FLAG_NO_IPALIAS) {
 		request->no_ipalias = 1;
-	}
-
-	if (flags & (DOMAIN_FLAG_NO_SERVE_EXPIRED | DOMAIN_FLAG_NO_CACHE | DOMAIN_FLAG_ENABLE_CACHE |
-				DOMAIN_FLAG_NO_IPALIAS)) {
-		rule_trace_add(request, "flags", "flags", 0,
-					   "no-serve-expired=%d no-cache=%d enable-cache=%d no-ipalias=%d",
-					   (flags & DOMAIN_FLAG_NO_SERVE_EXPIRED) != 0, (flags & DOMAIN_FLAG_NO_CACHE) != 0,
-					   (flags & DOMAIN_FLAG_ENABLE_CACHE) != 0, (flags & DOMAIN_FLAG_NO_IPALIAS) != 0);
+		rule_trace_add(request, "flags", "--no-ip-alias", 0, "ip alias mapping is disabled");
 	}
 
 	if (flags & DOMAIN_FLAG_ADDR_IGN) {
 		/* ignore this domain */
-		rule_trace_add(request, "flags", "ignore", 1, "address ignore: drop query (all qtypes)");
+		rule_trace_add(request, "flags", "ignore", 1, "address '-': drop query (all qtypes)");
 		goto skip_soa_out;
 	}
 
@@ -548,7 +546,7 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 	case DNS_T_A:
 		if (flags & DOMAIN_FLAG_ADDR_IPV4_IGN) {
 			/* ignore this domain for A request */
-			rule_trace_add(request, "flags", "ignore", 1, "address ignore: drop A query");
+			rule_trace_add(request, "flags", "ignore", 1, "address '-4': drop A query");
 			goto skip_soa_out;
 		}
 
@@ -573,7 +571,7 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 	case DNS_T_AAAA:
 		if (flags & DOMAIN_FLAG_ADDR_IPV6_IGN) {
 			/* ignore this domain for A request */
-			rule_trace_add(request, "flags", "ignore", 1, "address ignore: drop AAAA query");
+			rule_trace_add(request, "flags", "ignore", 1, "address '-6': drop AAAA query");
 			goto skip_soa_out;
 		}
 
@@ -602,7 +600,7 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 	case DNS_T_HTTPS:
 		if (flags & DOMAIN_FLAG_ADDR_HTTPS_IGN) {
 			/* ignore this domain for A request */
-			rule_trace_add(request, "flags", "ignore", 1, "address ignore: drop HTTPS query");
+			rule_trace_add(request, "flags", "ignore", 1, "https-record '-': drop HTTPS query");
 			goto skip_soa_out;
 		}
 
@@ -640,8 +638,22 @@ out:
 	return -1;
 
 soa:
-	/* return SOA */
-	rule_trace_add(request, "flags", "soa", 1, "return SOA instead of address, rcode=%d", rcode);
+	/* return SOA; name the config value that produced it */
+	{
+		const char *soa_source = "address '#'";
+
+		if ((flags & DOMAIN_FLAG_ADDR_SOA) == 0) {
+			if (request->qtype == DNS_T_A && (flags & DOMAIN_FLAG_ADDR_IPV4_SOA)) {
+				soa_source = "address '#4'";
+			} else if (request->qtype == DNS_T_AAAA && (flags & DOMAIN_FLAG_ADDR_IPV6_SOA)) {
+				soa_source = "address '#6'";
+			} else if (request->qtype == DNS_T_HTTPS && (flags & DOMAIN_FLAG_ADDR_HTTPS_SOA)) {
+				soa_source = "https-record '#'";
+			}
+		}
+
+		rule_trace_add(request, "flags", "soa", 1, "%s: return SOA, rcode=%d", soa_source, rcode);
+	}
 	_dns_server_reply_SOA(rcode, request);
 	return 0;
 }
