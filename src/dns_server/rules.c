@@ -537,7 +537,7 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 
 	if (flags & DOMAIN_FLAG_ADDR_IGN) {
 		/* ignore this domain */
-		rule_trace_add(request, "flags", "ignore", 1, "address '-': drop query (all qtypes)");
+		rule_trace_add(request, "flags", "ignore", 0, "address '-': skip address/SOA rules (all qtypes), query proceeds");
 		goto skip_soa_out;
 	}
 
@@ -546,7 +546,7 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 	case DNS_T_A:
 		if (flags & DOMAIN_FLAG_ADDR_IPV4_IGN) {
 			/* ignore this domain for A request */
-			rule_trace_add(request, "flags", "ignore", 1, "address '-4': drop A query");
+			rule_trace_add(request, "flags", "ignore", 0, "address '-4': skip address/SOA rules (A), query proceeds");
 			goto skip_soa_out;
 		}
 
@@ -571,7 +571,7 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 	case DNS_T_AAAA:
 		if (flags & DOMAIN_FLAG_ADDR_IPV6_IGN) {
 			/* ignore this domain for A request */
-			rule_trace_add(request, "flags", "ignore", 1, "address '-6': drop AAAA query");
+			rule_trace_add(request, "flags", "ignore", 0, "address '-6': skip address/SOA rules (AAAA), query proceeds");
 			goto skip_soa_out;
 		}
 
@@ -600,7 +600,7 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 	case DNS_T_HTTPS:
 		if (flags & DOMAIN_FLAG_ADDR_HTTPS_IGN) {
 			/* ignore this domain for A request */
-			rule_trace_add(request, "flags", "ignore", 1, "https-record '-': drop HTTPS query");
+			rule_trace_add(request, "flags", "ignore", 0, "https-record '-': skip address/SOA rules (HTTPS), query proceeds");
 			goto skip_soa_out;
 		}
 
