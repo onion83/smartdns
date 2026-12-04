@@ -65,3 +65,18 @@ SmartDNS Pro Max 没有改动上游的查询引擎，只在规则这一层做了
 SmartDNS 在查询引擎和性能上是成熟的作品，这篇文章只针对域名规则这一层的组织方式，提出一个可供讨论的方向：**把规则从"按类型分槽的数据"，看作"匹配之后要执行的动作集合"**。有了这个抽象，可观测、热重载、规则可视化都会容易许多。
 
 作者和社区如果有不同的看法，或者上游已有我没注意到的规划，欢迎指正。也希望这篇记录对其他在做 DNS 规则系统的人有一点参考价值。
+
+---
+
+## 实现附记（feature/inspect-pro-max，第一期）
+
+设计讨论收敛的方案已落地为第一期实现：给请求打 trace、消费点在实际执行时叠加事件、检查器输出完整动作链。
+
+- **核心模块**：`src/dns_server/rule_trace.{h,c}`——引用计数的 trace 对象（trace ID + 有序事件缓冲，线程安全，相同事件去重，上限 48 条）；`dns_request` 新增 `trace` 字段，未标记请求在每个插桩点只有一次 NULL 判断；子请求（cname/dns64/dualstack）在创建时继承父请求的 trace。
+- **插桩点**：规则 walk 汇总（match）、分组路由（route）、flags（SOA 返回 / ignore 丢弃 / no-cache 等修饰位）、address 短路应答、cname 改写、speed-check 模式、response-mode、TTL 规则、ipset/nftset 响应后入集、hosts 文件应答、缓存应答、最终答复（done）。
+- **入口**：
+  - C API：`dns_server_trace_domain(domain, qtype, chain)`（服务器运行中调用，内部经 `dns_server_query` 注入真实查询，结果写入 chain 的 Phase 8 字段）；
+  - CLI：`smartdns -c <conf> --trace-domain-rule <domain> [--check-record-type AAAA]`（短暂启动服务器、打印动作链后退出）；
+  - WebUI API：`GET /api/config/check-domain-rule?domain=<domain>&trace=1` 返回 `trace_events` 数组。
+- **验证**（本地，TCP 模拟上游）：address 短路、#4 SOA、ignore 丢弃、nameserver 分组路由、cname 改写全链、speed-check none、rr-ttl、ipset 入集均输出预期动作链；普通守护进程查询路径回归正常。
+- **第二期**：前端渲染 trace_events；FLAGS 类的 dualstack 影响、HTTPS/SRV 本地记录等长尾类别补插桩；geosite 来源规则的 matched pattern 精确化。

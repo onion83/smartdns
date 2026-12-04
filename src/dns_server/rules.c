@@ -19,6 +19,7 @@
 #include "rules.h"
 #include "address.h"
 #include "dns_server.h"
+#include "rule_trace.h"
 #include "ip_rule.h"
 #include "request.h"
 #include "request_pending.h"
@@ -406,6 +407,8 @@ int _dns_server_get_conf_ttl(struct dns_request *request, int ttl)
 
 	struct dns_ttl_rule *ttl_rule = _dns_server_get_dns_rule(request, DOMAIN_RULE_TTL);
 	if (ttl_rule != NULL) {
+		rule_trace_add(request, "response", "ttl", 0, "ttl rule: ttl=%d min=%d max=%d", ttl_rule->ttl,
+					   ttl_rule->ttl_min, ttl_rule->ttl_max);
 		if (ttl_rule->ttl > 0) {
 			rr_ttl = ttl_rule->ttl;
 		}
@@ -526,8 +529,17 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 		request->no_ipalias = 1;
 	}
 
+	if (flags & (DOMAIN_FLAG_NO_SERVE_EXPIRED | DOMAIN_FLAG_NO_CACHE | DOMAIN_FLAG_ENABLE_CACHE |
+				DOMAIN_FLAG_NO_IPALIAS)) {
+		rule_trace_add(request, "flags", "flags", 0,
+					   "no-serve-expired=%d no-cache=%d enable-cache=%d no-ipalias=%d",
+					   (flags & DOMAIN_FLAG_NO_SERVE_EXPIRED) != 0, (flags & DOMAIN_FLAG_NO_CACHE) != 0,
+					   (flags & DOMAIN_FLAG_ENABLE_CACHE) != 0, (flags & DOMAIN_FLAG_NO_IPALIAS) != 0);
+	}
+
 	if (flags & DOMAIN_FLAG_ADDR_IGN) {
 		/* ignore this domain */
+		rule_trace_add(request, "flags", "ignore", 1, "address ignore: drop query (all qtypes)");
 		goto skip_soa_out;
 	}
 
@@ -536,6 +548,7 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 	case DNS_T_A:
 		if (flags & DOMAIN_FLAG_ADDR_IPV4_IGN) {
 			/* ignore this domain for A request */
+			rule_trace_add(request, "flags", "ignore", 1, "address ignore: drop A query");
 			goto skip_soa_out;
 		}
 
@@ -560,6 +573,7 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 	case DNS_T_AAAA:
 		if (flags & DOMAIN_FLAG_ADDR_IPV6_IGN) {
 			/* ignore this domain for A request */
+			rule_trace_add(request, "flags", "ignore", 1, "address ignore: drop AAAA query");
 			goto skip_soa_out;
 		}
 
@@ -588,6 +602,7 @@ int _dns_server_pre_process_rule_flags(struct dns_request *request)
 	case DNS_T_HTTPS:
 		if (flags & DOMAIN_FLAG_ADDR_HTTPS_IGN) {
 			/* ignore this domain for A request */
+			rule_trace_add(request, "flags", "ignore", 1, "address ignore: drop HTTPS query");
 			goto skip_soa_out;
 		}
 
@@ -626,6 +641,7 @@ out:
 
 soa:
 	/* return SOA */
+	rule_trace_add(request, "flags", "soa", 1, "return SOA instead of address, rcode=%d", rcode);
 	_dns_server_reply_SOA(rcode, request);
 	return 0;
 }
@@ -639,12 +655,66 @@ void _dns_server_process_speed_rule(struct dns_request *request)
 	check_order = _dns_server_get_dns_rule(request, DOMAIN_RULE_CHECKSPEED);
 	if (check_order != NULL) {
 		request->check_order_list = check_order;
+
+		if (request->trace) {
+			char detail[128];
+			int pos = 0;
+			int active = 0;
+			int i = 0;
+
+			pos = snprintf(detail, sizeof(detail), "mode:");
+			for (i = 0; i < DOMAIN_CHECK_NUM; i++) {
+				switch (check_order->orders[i].type) {
+				case DOMAIN_CHECK_ICMP:
+					pos += snprintf(detail + pos, sizeof(detail) - (size_t)pos, "%sping", active ? "," : " ");
+					active++;
+					break;
+				case DOMAIN_CHECK_TCP:
+					pos += snprintf(detail + pos, sizeof(detail) - (size_t)pos, "%stcp:%d", active ? "," : " ",
+									check_order->orders[i].tcp_port);
+					active++;
+					break;
+				case DOMAIN_CHECK_TCP_SYN:
+					pos += snprintf(detail + pos, sizeof(detail) - (size_t)pos, "%stcp-syn:%d", active ? "," : " ",
+									check_order->orders[i].tcp_port);
+					active++;
+					break;
+				default:
+					break;
+				}
+				if (pos >= (int)sizeof(detail) - 1) {
+					break;
+				}
+			}
+			if (active == 0) {
+				snprintf(detail, sizeof(detail), "mode: none (speed check skipped)");
+			}
+			rule_trace_add(request, "query", "speed-check", 0, "%s", detail);
+		}
 	}
 
 	/* get response mode */
 	response_mode = _dns_server_get_dns_rule(request, DOMAIN_RULE_RESPONSE_MODE);
 	if (response_mode != NULL) {
 		request->response_mode = response_mode->mode;
+
+		if (request->trace) {
+			const char *mode_name = "unknown";
+			switch (response_mode->mode) {
+			case DNS_RESPONSE_MODE_FIRST_PING_IP:
+				mode_name = "first-ping";
+				break;
+			case DNS_RESPONSE_MODE_FASTEST_IP:
+				mode_name = "fastest-ip";
+				break;
+			case DNS_RESPONSE_MODE_FASTEST_RESPONSE:
+				mode_name = "fastest-response";
+				break;
+			default:
+				break;
+			}
+			rule_trace_add(request, "query", "response-mode", 0, "mode=%s", mode_name);
+		}
 	} else {
 		request->response_mode = request->conf->dns_response_mode;
 	}
