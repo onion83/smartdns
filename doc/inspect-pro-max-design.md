@@ -95,3 +95,30 @@ GROUP 槽位为部分覆盖：它的语义是切换配置组语境，规则收�
 与上游共享、不改名；旧检查器的 `enum domain_rule_action`（NONE/ADDRESS/
 NAMESERVER）在行文中称"主动作"，以免与 18 个 action 混淆。trace 的 match
 事件标签已由 `slots:` 改为 `actions:`。
+
+### 附记：trace 里没有 flag（2026-12-04 晚）
+
+继续追问 FLAGS 的来历时，把上游定义行为的方式数了一遍，共三种并存：
+带数据的行为占一个槽位结构体；布尔行为塞进 `DOMAIN_RULE_FLAGS` 位掩码
+（24 位，还要再配一个 `is_flag_set` 掩码区分"没设"与"设成 no"）；还有
+一类行为藏在指令的特殊值里（`address` 的 `#` / `-`、`ipset` 的 `-`、
+`https-record` 的 `#` / `-`）。同一语义多处编码：返回 SOA 有 `#`、
+`#4`、`#6` 与 https-record 的 `#` 四种写法、三个 flag 位；ignore 散在
+address、ipset、nftset、nameserver、cname 各自的 `-` 里，由不同文件
+的代码分别消费。
+
+根子是建模：模型里只有名词——挂在域名上的数据（一个地址、一个组名、
+一个集合名），没有动词。行为从未被定义为一等对象，只能在各消费点临场
+解释数据时涌现。新行为来了，带数据就开槽，不带数据就塞 flag 位，懒得
+加语法就塞魔法值——flag 与魔法值都是模型缺位后长出的补丁。
+
+Inspect 的处理：trace 输出不引入 flag 概念，一切行为皆 action。FLAGS
+槽位在 match 汇总里被展开为它实际置位的每个 action：开关位按指令名
+呈现（`--no-cache`、`--no-serve-expired`、`--enable-cache`、
+`--no-ip-alias`、`--no-ignore-ip`、`--dualstack-ip-selection`），值编码
+位按其产生的行为呈现（`soa`、`ignore`、`ipset-ignore` 等）；pre_process
+阶段的事件阶段名由 `flags` 改为 `action`。输出里看到的只有 action，
+且与配置文件里写的指令一一对应。`--name` 同理不算 action：它只是给
+规则署名，已从 actions 列表移除（每条事件的 `rule=` 字段照旧）；并已
+改名为 `--rule-name`，避免与 domain-set / ip-set / geosite /
+proxy-server 四条指令的 `--name`（命名集合、数据源、代理）同名异义。

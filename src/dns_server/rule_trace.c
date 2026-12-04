@@ -19,6 +19,7 @@
 
 #include "rule_trace.h"
 #include "dns_server.h"
+#include "rules.h"
 #include "smartdns/util.h"
 
 #include <stdarg.h>
@@ -49,6 +50,41 @@ static const char *_rule_trace_action_names[DOMAIN_RULE_MAX] = {
 	[DOMAIN_RULE_TTL] = "ttl",
 	[DOMAIN_RULE_NAME] = "name",
 	[DOMAIN_RULE_TXT] = "txt",
+};
+
+/* The upstream DOMAIN_RULE_FLAGS slot is a 24-bit mask, not an action. The
+ * trace does not expose a "flag" concept: in the match summary the mask is
+ * expanded into the actions it actually encodes - switch directives under
+ * their config names, value-encoded behaviours under the behaviour they
+ * produce. Names repeat across bits on purpose; the summary deduplicates. */
+static const struct {
+	uint32_t bit;
+	const char *name;
+} _rule_trace_flag_actions[] = {
+	{DOMAIN_FLAG_ADDR_SOA, "soa"},
+	{DOMAIN_FLAG_ADDR_IPV4_SOA, "soa"},
+	{DOMAIN_FLAG_ADDR_IPV6_SOA, "soa"},
+	{DOMAIN_FLAG_ADDR_IGN, "ignore"},
+	{DOMAIN_FLAG_ADDR_IPV4_IGN, "ignore"},
+	{DOMAIN_FLAG_ADDR_IPV6_IGN, "ignore"},
+	{DOMAIN_FLAG_IPSET_IGN, "ipset-ignore"},
+	{DOMAIN_FLAG_IPSET_IPV4_IGN, "ipset-ignore"},
+	{DOMAIN_FLAG_IPSET_IPV6_IGN, "ipset-ignore"},
+	{DOMAIN_FLAG_NAMESERVER_IGNORE, "nameserver-ignore"},
+	{DOMAIN_FLAG_DUALSTACK_SELECT, "--dualstack-ip-selection"},
+	{DOMAIN_FLAG_SMARTDNS_DOMAIN, "smartdns-domain"},
+	{DOMAIN_FLAG_NFTSET_INET_IGN, "nftset-ignore"},
+	{DOMAIN_FLAG_NFTSET_IP_IGN, "nftset-ignore"},
+	{DOMAIN_FLAG_NFTSET_IP6_IGN, "nftset-ignore"},
+	{DOMAIN_FLAG_NO_SERVE_EXPIRED, "--no-serve-expired"},
+	{DOMAIN_FLAG_CNAME_IGN, "cname-ignore"},
+	{DOMAIN_FLAG_NO_CACHE, "--no-cache"},
+	{DOMAIN_FLAG_NO_IPALIAS, "--no-ip-alias"},
+	{DOMAIN_FLAG_GROUP_IGNORE, "group-ignore"},
+	{DOMAIN_FLAG_ENABLE_CACHE, "--enable-cache"},
+	{DOMAIN_FLAG_ADDR_HTTPS_SOA, "soa"},
+	{DOMAIN_FLAG_ADDR_HTTPS_IGN, "ignore"},
+	{DOMAIN_FLAG_NO_IGNORE_IP, "--no-ignore-ip"},
 };
 
 struct rule_trace *rule_trace_new(void)
@@ -189,6 +225,41 @@ void rule_trace_match_summary(struct dns_request *request)
 			/* The rule name is attribution metadata, not an action: it
 			 * produces no behaviour and is already carried by the rule=
 			 * field of every event. */
+			continue;
+		}
+
+		if (i == DOMAIN_RULE_FLAGS) {
+			/* Expand the flag mask into the actions it encodes; there
+			 * is no "flags" entry in the action list. */
+			uint32_t bits = _dns_server_get_rule_flags(request);
+			size_t k = 0;
+			size_t m = 0;
+
+			for (k = 0; k < sizeof(_rule_trace_flag_actions) / sizeof(_rule_trace_flag_actions[0]); k++) {
+				int seen = 0;
+
+				if ((bits & _rule_trace_flag_actions[k].bit) == 0) {
+					continue;
+				}
+
+				for (m = 0; m < k; m++) {
+					if (_rule_trace_flag_actions[m].name == _rule_trace_flag_actions[k].name &&
+						(bits & _rule_trace_flag_actions[m].bit) != 0) {
+						seen = 1;
+						break;
+					}
+				}
+				if (seen) {
+					continue;
+				}
+
+				pos += snprintf(detail + pos, sizeof(detail) - (size_t)pos, "%s%s", found ? "," : " ",
+								_rule_trace_flag_actions[k].name);
+				found++;
+				if (pos >= (int)sizeof(detail) - 1) {
+					break;
+				}
+			}
 			continue;
 		}
 
