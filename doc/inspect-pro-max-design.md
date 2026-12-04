@@ -80,3 +80,12 @@ SmartDNS 在查询引擎和性能上是成熟的作品，这篇文章只针对�
   - WebUI API：`GET /api/config/check-domain-rule?domain=<domain>&trace=1` 返回 `trace_events` 数组。
 - **验证**（本地，TCP 模拟上游）：address 短路、#4 SOA、ignore 丢弃、nameserver 分组路由、cname 改写全链、speed-check none、rr-ttl、ipset 入集均输出预期动作链；普通守护进程查询路径回归正常。
 - **第二期**：前端渲染 trace_events；FLAGS 类的 dualstack 影响、HTTPS/SRV 本地记录等长尾类别补插桩；geosite 来源规则的 matched pattern 精确化。
+
+### 附记：18 个规则槽位实测（2026-12-04）
+
+对全部 18 个 `enum domain_rule` 槽位逐个构造配置实跑 trace：17 个有完整的
+match + 触发事件；HTTPS / SRV / TXT 三个本地记录类型在第一期只有 match 汇总、
+没有触发事件，本轮已在 `_dns_server_process_https_svcb` /
+`_dns_server_process_srv` / `_dns_server_process_txt` 补齐 `[answer]` 事件。
+GROUP 槽位为部分覆盖：它的语义是切换配置组语境，规则收集发生在切换之后，
+汇总里列不出它自己，但其效果（组内规则应答、route 显示目标组）完整可见。
